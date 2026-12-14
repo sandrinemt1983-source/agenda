@@ -1,17 +1,8 @@
 import React from 'react';
-import { AVATAR_OPTIONS as O } from './data.js';
+import { AVATAR_OPTIONS as O, PHOTO_FILTERS, EXPR_EMOJI } from './data.js';
 
 // Avatar illustré en SVG, viewBox 100x100
 export function Avatar({ cfg, size = '100%' }) {
-  if (cfg && cfg.photo) {
-    return (
-      <svg viewBox="0 0 100 100" width={size} height={size} style={{ display: 'block' }}>
-        <circle cx="50" cy="50" r="49" fill={O.bg[cfg.bg] || O.bg[0]} />
-        <clipPath id="av-photo"><circle cx="50" cy="50" r="46" /></clipPath>
-        <image href={cfg.photo} x="4" y="4" width="92" height="92" clipPath="url(#av-photo)" preserveAspectRatio="xMidYMid slice" />
-      </svg>
-    );
-  }
   const skin = O.skin[cfg.skin] || O.skin[0];
   const hc = O.hairColor[cfg.hairColor] || O.hairColor[0];
   const hair = O.hair[cfg.hair];
@@ -95,6 +86,26 @@ export function Avatar({ cfg, size = '100%' }) {
     'haltère': <g fill="#5b6070"><rect x="66" y="82" width="16" height="3" rx="1" /><rect x="64" y="78" width="4" height="11" rx="1" /><rect x="80" y="78" width="4" height="11" rx="1" /></g>,
     cocktail: <g><path d="M66 74 L80 74 L73 84 Z" fill="#f7a8c4" /><path d="M73 84 L73 94 M68 94 L78 94" stroke="#999" strokeWidth="1.5" /><circle cx="79" cy="73" r="2.5" fill="#f9d36b" /></g>,
   }[extra];
+
+  if (cfg.photo) {
+    // Photo : la tête est plus grande que sur le dessin -> lunettes/casque agrandis, yeux vers y=40
+    const big = 'translate(50 40) scale(1.6) translate(-50 -47)';
+    const fl = Object.values(PHOTO_FILTERS)[cfg.filter || 0] || 'none';
+    return (
+      <svg viewBox="0 0 100 100" width={size} height={size} style={{ display: 'block' }}>
+        <circle cx="50" cy="50" r="49" fill={bg} />
+        <clipPath id="av-photo"><circle cx="50" cy="50" r="46" /></clipPath>
+        <g clipPath="url(#av-photo)">
+          <image href={cfg.photo} x="4" y="4" width="92" height="92" preserveAspectRatio="xMidYMid slice" style={fl !== 'none' ? { filter: fl } : undefined} />
+          {gl && <g transform={big}>{gl}</g>}
+          {extra === 'casque' ? <g transform={big}>{ex}</g> : ex}
+        </g>
+        {cfg.expr != null && cfg.showExpr !== false && (
+          <g><circle cx="82" cy="18" r="12" fill="#fff" stroke={bg} strokeWidth="2" /><text x="82" y="23" textAnchor="middle" fontSize="14">{EXPR_EMOJI[expr]}</text></g>
+        )}
+      </svg>
+    );
+  }
 
   return (
     <svg viewBox="0 0 100 100" width={size} height={size} style={{ display: 'block' }}>

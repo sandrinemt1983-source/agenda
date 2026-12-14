@@ -359,3 +359,4 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .crop input[type=range] { width: 100%; }
 
 .item.live { touch-action: none; }
+.crop-eyes { position: absolute; left: 20%; right: 20%; top: 40%; border-top: 2px dashed rgba(255,255,255,.8); pointer-events: none; }

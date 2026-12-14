@@ -3,7 +3,7 @@ import {
   ChevronLeft, ChevronRight, Plus, X, Check, Droplet, Upload, Download, CalendarPlus, Copy, Trash2,
   Image as ImageIcon, Target, StickyNote, Sparkles, Shapes as ShapesIcon, Smile, RefreshCw, FileJson, Shuffle, Share2, Tablet, Smartphone, Monitor, Cloud,
 } from 'lucide-react';
-import { WEATHER, DAYS_LONG, DAYS_SHORT, MONTHS_LONG, ALL_CATS, AVATAR_PRESETS, AVATAR_OPTIONS, MY_LOOK, SHAPE_FILLS, SHAPE_KINDS } from './data.js';
+import { WEATHER, DAYS_LONG, DAYS_SHORT, MONTHS_LONG, ALL_CATS, AVATAR_PRESETS, AVATAR_OPTIONS, MY_LOOK, PHOTO_KEYS, PHOTO_FILTERS, SHAPE_FILLS, SHAPE_KINDS } from './data.js';
 import { ymd, parseYmd, uid, parseICS, buildICS, googleLink, pad } from './ics.js';
 import { BY_ID, MoodSticker, Badge } from './items.jsx';
 import { readG, writeG, clientId, googleAvailable, disconnect } from './gsync.js';
@@ -336,6 +336,14 @@ export function StickerLibrary({ ctx, compact, onPick, onPinMood, initialTab = '
             <Avatar cfg={db.avatar} /><span>Mon avatar</span>
           </button>
         )}
+        {tab === 'avatars' && db.avatar?.photo && AVATAR_PRESETS.filter((a) => a.name !== 'Mon look').map((a) => {
+          const c = { photo: db.avatar.photo, filter: db.avatar.filter || 0, bg: a.cfg.bg, expr: a.cfg.expr, glasses: a.cfg.glasses, extra: a.cfg.extra };
+          return (
+            <button key={'moi-' + a.name} className="lib-it av" onClick={() => onPick({ kind: 'avatar', cfg: c, label: a.name, w: 22 })}>
+              <Avatar cfg={c} /><span>Moi · {a.name}</span>
+            </button>
+          );
+        })}
         {tab === 'avatars' && AVATAR_PRESETS.map((a) => (
           <button key={a.name} className="lib-it av" onClick={() => onPick({ kind: 'avatar', cfg: a.cfg, label: a.name, w: 22 })}>
             <Avatar cfg={a.cfg} /><span>{a.name}</span>
@@ -362,7 +370,7 @@ export function StickersLeft({ ctx }) {
   );
 }
 
-const OPT_LABELS = { skin: 'Peau', hair: 'Coiffure', hairColor: 'Cheveux', eyeColor: 'Yeux', glasses: 'Lunettes', outfit: 'Tenue', expr: 'Expression', extra: 'Accessoire', jewel: 'Bijoux', bg: 'Fond' };
+const OPT_LABELS = { skin: 'Peau', hair: 'Coiffure', hairColor: 'Cheveux', eyeColor: 'Yeux', glasses: 'Lunettes', outfit: 'Tenue', expr: 'Expression', extra: 'Accessoire', jewel: 'Bijoux', bg: 'Fond', filter: 'Filtre' };
 
 // Recadrage rond d'une photo : glisser pour placer, curseur pour zoomer -> JPEG 400x400
 function PhotoCrop({ src, onDone, onCancel }) {
@@ -392,10 +400,10 @@ function PhotoCrop({ src, onDone, onCancel }) {
           onPointerMove={(e) => { if (drag.current) setPos(clamp({ x: e.clientX - drag.current.x, y: e.clientY - drag.current.y })); }}
           onPointerUp={() => { drag.current = null; }}>
           <img src={src} alt="" draggable={false} style={{ width: w, height: h, transform: `translate(${p.x}px, ${p.y}px)` }} />
-          <div className="crop-ring" />
+          <div className="crop-ring" /><div className="crop-eyes" />
         </div>
         <label className="help">Zoom <input type="range" min="1" max="4" step="0.01" value={z} onChange={(e) => { const nz = +e.target.value; const cx = B / 2 - p.x, cy = B / 2 - p.y, r = nz / z; drag.started = true; setPos(clamp({ x: B / 2 - cx * r, y: B / 2 - cy * r })); setZ(nz); }} /></label>
-        <p className="help">Glissez la photo pour centrer le visage dans le rond.</p>
+        <p className="help">Glissez la photo pour centrer le visage et placez les yeux sur la ligne pointillée (pour les lunettes).</p>
         <div className="sync-act">
           <button onClick={onCancel}>Annuler</button>
           <button className="pri" onClick={done}>Utiliser cette photo</button>
@@ -421,17 +429,17 @@ export function AvatarMaker({ ctx }) {
         {!cfg.photo && <button onClick={() => setDb((x) => ({ ...x, avatar: { ...MY_LOOK } }))}><Smile size={14} /> Mon look</button>}
       </div>
       <input ref={photoIn} type="file" accept="image/*" hidden onChange={pickPhoto} />
-      {raw && <PhotoCrop src={raw} onCancel={() => setRaw(null)} onDone={(d) => { set('photo', d); setRaw(null); ctx.toast('Avatar enregistré ✓'); }} />}
+      {raw && <PhotoCrop src={raw} onCancel={() => setRaw(null)} onDone={(d) => { setDb((x) => ({ ...x, avatar: { ...x.avatar, photo: d, glasses: 0, extra: 0 } })); setRaw(null); ctx.toast('Avatar enregistré ✓'); }} />}
       <div className="maker">
         <div className="prev"><Avatar cfg={cfg} /></div>
-        <div className="opts" style={cfg.photo ? { opacity: 0.4, pointerEvents: 'none' } : undefined}>
-          {Object.entries(AVATAR_OPTIONS).map(([k, arr]) => (
+        <div className="opts">
+          {(cfg.photo ? PHOTO_KEYS.map((k) => [k, k === 'filter' ? Object.keys(PHOTO_FILTERS) : AVATAR_OPTIONS[k]]) : Object.entries(AVATAR_OPTIONS)).map(([k, arr]) => (
             <div key={k} className="opt">
               <span>{OPT_LABELS[k]}</span>
               <div>
                 {arr.map((v, i) => (k === 'skin' || k === 'hairColor' || k === 'eyeColor' || k === 'bg')
                   ? <button key={i} className={'sw' + (cfg[k] === i ? ' on' : '')} style={{ background: v }} aria-label={`${OPT_LABELS[k]} ${i + 1}`} onClick={() => set(k, i)} />
-                  : <button key={i} className={'chip' + (cfg[k] === i ? ' on' : '')} onClick={() => set(k, i)}>{v}</button>)}
+                  : <button key={i} className={'chip' + ((cfg[k] ?? (k === 'filter' ? 0 : -1)) === i ? ' on' : '')} onClick={() => set(k, cfg.photo && k === 'expr' && cfg.expr === i ? undefined : i)}>{v}</button>)}
               </div>
             </div>
           ))}

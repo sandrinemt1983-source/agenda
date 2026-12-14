@@ -129,6 +129,10 @@ export const AVATAR_PRESETS = [
   A('Matin calme', { hair: 2, hairColor: 4, skin: 0, outfit: 1, expr: 3, extra: 1, bg: 3 }),
   A('Mon look', { hair: 6, hairColor: 6, skin: 1, eyeColor: 1, outfit: 4, jewel: 3, expr: 0, bg: 0 }),
 ];
+// Avatar photo : options applicables par-dessus la photo
+export const PHOTO_KEYS = ['expr', 'glasses', 'extra', 'bg', 'filter'];
+export const PHOTO_FILTERS = { naturel: 'none', 'N&B': 'grayscale(1) contrast(1.1)', 'sépia': 'sepia(.75)', doux: 'saturate(.7) brightness(1.08) contrast(.92)', pop: 'saturate(1.6) contrast(1.1)' };
+export const EXPR_EMOJI = { sourire: '😊', rire: '😂', neutre: '😐', 'fatigué': '😴', "clin d'œil": '😉', 'concentré': '🧐' };
 export const MY_LOOK = AVATAR_PRESETS[AVATAR_PRESETS.length - 1].cfg;
 
 export const SHAPE_FILLS = ['#fde2e4', '#e2ece9', '#dfe7fd', '#fff1c1', '#ead9f5', '#ffd6a5', '#caffbf', '#ffffff'];
