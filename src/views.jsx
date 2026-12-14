@@ -1,0 +1,523 @@
+import React, { useState, useRef } from 'react';
+import {
+  ChevronLeft, ChevronRight, Plus, X, Check, Droplet, Upload, Download, CalendarPlus, Copy, Trash2,
+  Image as ImageIcon, Target, StickyNote, Sparkles, Shapes as ShapesIcon, Smile, RefreshCw, FileJson, Shuffle, Share2, Tablet, Smartphone, Monitor,
+} from 'lucide-react';
+import { WEATHER, DAYS_LONG, DAYS_SHORT, MONTHS_LONG, ALL_CATS, AVATAR_PRESETS, AVATAR_OPTIONS, SHAPE_FILLS, SHAPE_KINDS } from './data.js';
+import { ymd, parseYmd, uid, parseICS, buildICS, googleLink, pad } from './ics.js';
+import { BY_ID, MoodSticker, Badge } from './items.jsx';
+import { Avatar } from './avatar.jsx';
+
+const fmtTime = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}h${pad(d.getMinutes())}`; };
+export const mondayOf = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+
+export function eventsOn(events, key) {
+  const day = parseYmd(key), next = addDays(day, 1);
+  return events
+    .filter((e) => { const s = new Date(e.start), en = new Date(e.end || e.start); return e.allDay ? (s < next && en > day) : (s >= day && s < next); })
+    .sort((a, b) => new Date(a.start) - new Date(b.start));
+}
+
+function Head({ big, title, sub, onPrev, onNext }) {
+  return (
+    <div className="pg-head">
+      {onPrev && <button className="nav" onClick={onPrev} aria-label="Précédent"><ChevronLeft size={18} /></button>}
+      {big && <div className="big hw-title">{big}</div>}
+      <div className="ht">
+        <div className="hw-title t">{title}</div>
+        {sub && <div className="s">{sub}</div>}
+      </div>
+      {onNext && <button className="nav" onClick={onNext} aria-label="Suivant"><ChevronRight size={18} /></button>}
+    </div>
+  );
+}
+const Label = ({ children }) => <div className="lbl">{children}</div>;
+
+// ---------------- JOUR ----------------
+export function DayLeft({ ctx }) {
+  const { db, date, setDay, nav, openDrawer } = ctx;
+  const k = ymd(date), d = db.days[k] || {};
+  const evs = eventsOn(db.events, k);
+  const mood = d.mood && BY_ID[d.mood];
+  return (
+    <div className="pg-in">
+      <Head big={date.getDate()} title={DAYS_LONG[(date.getDay() + 6) % 7]} sub={`${MONTHS_LONG[date.getMonth()]} ${date.getFullYear()}`} onPrev={() => nav(-1)} onNext={() => nav(1)} />
+      <div className="mood-row">
+        <button className="mood-slot" onClick={() => openDrawer('energie', true)} aria-label="Choisir l'humeur du jour">
+          {mood ? <MoodSticker m={mood} /> : <span className="ph"><Smile size={16} /> Humeur du jour</span>}
+        </button>
+        <div className="weather">
+          {WEATHER.map((w) => (
+            <button key={w.id} className={d.weather === w.id ? 'on' : ''} title={w.l} aria-label={w.l} onClick={() => setDay(k, { weather: d.weather === w.id ? null : w.id })}>{w.e}</button>
+          ))}
+        </div>
+      </div>
+      <Label>Planning</Label>
+      {evs.filter((e) => e.allDay).map((e) => <div key={e.id} className="ev allday">{e.title}</div>)}
+      <div className="plan">
+        {Array.from({ length: 17 }, (_, i) => i + 6).map((h) => {
+          const hev = evs.filter((e) => !e.allDay && new Date(e.start).getHours() === h);
+          return (
+            <div className="prow" key={h}>
+              <span className="hr">{pad(h)}h</span>
+              {hev.map((e) => <span key={e.id} className="ev" title={e.location}>{fmtTime(e.start)} {e.title}</span>)}
+              <input className="hw" value={(d.schedule || {})[h] || ''} onChange={(ev) => setDay(k, { schedule: { ...(d.schedule || {}), [h]: ev.target.value } })} aria-label={`${h}h`} />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function DayRight({ ctx }) {
+  const { db, date, setDay } = ctx;
+  const k = ymd(date), d = db.days[k] || {};
+  const top3 = d.top3 || ['', '', ''];
+  const todos = d.todos || [];
+  const meals = d.meals || {};
+  const [nt, setNt] = useState('');
+  const addTodo = () => { if (!nt.trim()) return; setDay(k, { todos: [...todos, { id: uid(), text: nt.trim(), done: false }] }); setNt(''); };
+  return (
+    <div className="pg-in">
+      <Label>Top 3 priorités</Label>
+      <div className="top3">
+        {top3.map((t, i) => (
+          <div key={i} className="t3"><span className="n">{i + 1}</span>
+            <input className="hw" value={t} onChange={(e) => { const n = [...top3]; n[i] = e.target.value; setDay(k, { top3: n }); }} aria-label={`Priorité ${i + 1}`} /></div>
+        ))}
+      </div>
+      <Label>To-do list</Label>
+      <div className="todos">
+        {todos.map((t) => (
+          <div key={t.id} className={'todo' + (t.done ? ' done' : '')}>
+            <button className="cb" aria-label="Cocher" onClick={() => setDay(k, { todos: todos.map((x) => x.id === t.id ? { ...x, done: !x.done } : x) })}>{t.done && <Check size={12} strokeWidth={3} />}</button>
+            <input className="hw" value={t.text} onChange={(e) => setDay(k, { todos: todos.map((x) => x.id === t.id ? { ...x, text: e.target.value } : x) })} />
+            {t.tag && <span className={'tag ' + t.tag}>{t.tag}</span>}
+            <button className="rm" aria-label="Supprimer" onClick={() => setDay(k, { todos: todos.filter((x) => x.id !== t.id) })}><X size={12} /></button>
+          </div>
+        ))}
+        <div className="todo add">
+          <button className="cb" onClick={addTodo} aria-label="Ajouter"><Plus size={12} /></button>
+          <input className="hw" value={nt} placeholder="Nouvelle tâche…" onChange={(e) => setNt(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addTodo()} />
+        </div>
+      </div>
+      <Label>Repas & hydratation</Label>
+      <div className="meals">
+        {[['b', 'Petit-déj'], ['l', 'Déjeuner'], ['d', 'Dîner'], ['s', 'Snack']].map(([id, l]) => (
+          <label key={id}><span>{l}</span><input className="hw" value={meals[id] || ''} onChange={(e) => setDay(k, { meals: { ...meals, [id]: e.target.value } })} /></label>
+        ))}
+      </div>
+      <div className="water">
+        {Array.from({ length: 8 }, (_, i) => (
+          <button key={i} className={i < (d.water || 0) ? 'on' : ''} aria-label={`Verre ${i + 1}`} onClick={() => setDay(k, { water: (d.water || 0) === i + 1 ? i : i + 1 })}><Droplet size={14} /></button>
+        ))}
+        <span>{d.water || 0}/8 verres</span>
+      </div>
+      <Label>Bilan du soir</Label>
+      <textarea className="hw review lined" value={d.review || ''} placeholder="Ce qui s'est bien passé, ce que je retiens…" onChange={(e) => setDay(k, { review: e.target.value })} />
+    </div>
+  );
+}
+
+// ---------------- SEMAINE ----------------
+function WeekBox({ ctx, day }) {
+  const { db, go } = ctx;
+  const k = ymd(day), evs = eventsOn(db.events, k), d = db.days[k] || {};
+  const isToday = k === ymd(new Date());
+  return (
+    <div className={'wbox' + (isToday ? ' today' : '')}>
+      <button className="wh" onClick={() => go('day', day)}>
+        <b>{DAYS_LONG[(day.getDay() + 6) % 7]}</b> <span>{day.getDate()}</span>
+        {d.mood && BY_ID[d.mood] && <span className="me">{BY_ID[d.mood].e}</span>}
+      </button>
+      <div className="wev">{evs.slice(0, 3).map((e) => <div key={e.id} className="ev">{e.allDay ? '' : fmtTime(e.start) + ' '}{e.title}</div>)}</div>
+      <textarea className="hw" value={(db.weekNotes || {})[k] || ''} onChange={(e) => ctx.setDb((x) => ({ ...x, weekNotes: { ...x.weekNotes, [k]: e.target.value } }))} aria-label={`Notes ${k}`} />
+    </div>
+  );
+}
+
+export function WeekLeft({ ctx }) {
+  const mon = mondayOf(ctx.date), sun = addDays(mon, 6);
+  return (
+    <div className="pg-in">
+      <Head title="Ma semaine" sub={`du ${mon.getDate()} ${MONTHS_LONG[mon.getMonth()].toLowerCase()} au ${sun.getDate()} ${MONTHS_LONG[sun.getMonth()].toLowerCase()}`} onPrev={() => ctx.nav(-1)} onNext={() => ctx.nav(1)} />
+      <div className="wgrid">{[0, 1, 2, 3].map((i) => <WeekBox key={i} ctx={ctx} day={addDays(mon, i)} />)}</div>
+    </div>
+  );
+}
+
+function HabitTable({ ctx, days, letters }) {
+  const { db, setDb } = ctx;
+  const [nh, setNh] = useState('');
+  const toggle = (hid, k) => setDb((x) => ({ ...x, habits: x.habits.map((h) => h.id === hid ? { ...h, checks: { ...h.checks, [k]: !h.checks[k] } } : h) }));
+  const add = () => { if (!nh.trim()) return; setDb((x) => ({ ...x, habits: [...x.habits, { id: uid(), name: nh.trim(), checks: {} }] })); setNh(''); };
+  const dense = days.length > 7;
+  return (
+    <div className={'habits' + (dense ? ' dense' : '')}>
+      <div className="hrow head" style={{ gridTemplateColumns: `${dense ? '17cqw' : 'minmax(0,4fr)'} repeat(${days.length}, minmax(0,1fr))` }}>
+        <span />
+        {days.map((d) => <span key={ymd(d)}>{letters ? DAYS_SHORT[(d.getDay() + 6) % 7] : ''}{dense && <i>{d.getDate()}</i>}</span>)}
+      </div>
+      {db.habits.map((h) => (
+        <div className="hrow" key={h.id} style={{ gridTemplateColumns: `${dense ? '17cqw' : 'minmax(0,4fr)'} repeat(${days.length}, minmax(0,1fr))` }}>
+          <span className="hn">
+            <input className="hw" value={h.name} onChange={(e) => setDb((x) => ({ ...x, habits: x.habits.map((y) => y.id === h.id ? { ...y, name: e.target.value } : y) }))} />
+            <button className="rm" aria-label="Supprimer l'habitude" onClick={() => setDb((x) => ({ ...x, habits: x.habits.filter((y) => y.id !== h.id) }))}><X size={11} /></button>
+          </span>
+          {days.map((d) => { const k = ymd(d); return <button key={k} className={'hc' + (h.checks[k] ? ' on' : '')} aria-label={`${h.name} ${k}`} onClick={() => toggle(h.id, k)} />; })}
+        </div>
+      ))}
+      <div className="hadd"><input className="hw" placeholder="+ Nouvelle habitude" value={nh} onChange={(e) => setNh(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} /><button onClick={add} aria-label="Ajouter"><Plus size={14} /></button></div>
+    </div>
+  );
+}
+
+export function WeekRight({ ctx }) {
+  const mon = mondayOf(ctx.date);
+  return (
+    <div className="pg-in">
+      <div className="wgrid three">{[4, 5, 6].map((i) => <WeekBox key={i} ctx={ctx} day={addDays(mon, i)} />)}</div>
+      <Label>Suivi d'habitudes</Label>
+      <HabitTable ctx={ctx} days={Array.from({ length: 7 }, (_, i) => addDays(mon, i))} letters />
+    </div>
+  );
+}
+
+// ---------------- MOIS ----------------
+export function MonthLeft({ ctx }) {
+  const { date, db, go } = ctx;
+  const first = new Date(date.getFullYear(), date.getMonth(), 1);
+  const start = mondayOf(first);
+  const today = ymd(new Date());
+  return (
+    <div className="pg-in">
+      <Head title={MONTHS_LONG[date.getMonth()]} sub={String(date.getFullYear())} onPrev={() => ctx.nav(-1)} onNext={() => ctx.nav(1)} />
+      <div className="mgrid">
+        {DAYS_SHORT.map((l, i) => <div key={i} className="mh">{l}</div>)}
+        {Array.from({ length: 42 }, (_, i) => {
+          const d = addDays(start, i), k = ymd(d), evs = eventsOn(db.events, k), m = db.days[k]?.mood && BY_ID[db.days[k].mood];
+          return (
+            <button key={k} className={'mc' + (d.getMonth() !== date.getMonth() ? ' out' : '') + (k === today ? ' today' : '')} onClick={() => go('day', d)}>
+              <span className="dn">{d.getDate()}</span>{m && <span className="me">{m.e}</span>}
+              {evs.slice(0, 2).map((e) => <span key={e.id} className="mev">{e.title}</span>)}
+              {evs.length > 2 && <span className="more">+{evs.length - 2}</span>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function MonthRight({ ctx }) {
+  const { date, db, setDb } = ctx;
+  const mk = `${date.getFullYear()}-${pad(date.getMonth() + 1)}`;
+  const n = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  const notes = (db.monthNotes || {})[mk] || {};
+  const setN = (p) => setDb((x) => ({ ...x, monthNotes: { ...x.monthNotes, [mk]: { ...notes, ...p } } }));
+  return (
+    <div className="pg-in">
+      <Label>Suivi d'habitudes du mois</Label>
+      <HabitTable ctx={ctx} days={Array.from({ length: n }, (_, i) => new Date(date.getFullYear(), date.getMonth(), i + 1))} letters />
+      <Label>Objectifs du mois</Label>
+      <textarea className="hw lined mgoals" value={notes.goals || ''} placeholder="Ce que je veux accomplir ce mois-ci…" onChange={(e) => setN({ goals: e.target.value })} />
+      <Label>Notes</Label>
+      <textarea className="hw lined mnotes" value={notes.notes || ''} onChange={(e) => setN({ notes: e.target.value })} aria-label="Notes du mois" />
+    </div>
+  );
+}
+
+// ---------------- VISION BOARD ----------------
+export function VisionPage({ ctx, side }) {
+  const { db, setDb, addItem, readImage } = ctx;
+  const pk = `vision::${side}`;
+  const file = useRef(null);
+  const [style, setStyle] = useState('polaroid');
+  const pick = (s) => { setStyle(s); file.current.click(); };
+  const onFile = async (e) => {
+    const f = e.target.files?.[0]; e.target.value = '';
+    if (!f) return;
+    const src = await readImage(f, 700, 'image/jpeg');
+    addItem(pk, { kind: 'polaroid', src, caption: '', style, w: 40 });
+  };
+  return (
+    <div className="pg-in vision-in">
+      {side === 0 && <Head title="Vision Board" sub="Mes rêves, mes objectifs" />}
+      <div className="vtools">
+        <button onClick={() => pick('polaroid')}><ImageIcon size={14} /> Polaroïd</button>
+        <button onClick={() => pick('washi')}><ImageIcon size={14} /> Washi</button>
+        <button onClick={() => addItem(pk, { kind: 'goal', title: 'Nouvel objectif', progress: 0, w: 46 })}><Target size={14} /> Objectif</button>
+        <button onClick={() => addItem(pk, { kind: 'note', text: 'Mon intention…', fill: '#fde2e4', w: 40 })}><StickyNote size={14} /> Note</button>
+        {side === 1 && (
+          <select value={db.settings.visionBg} aria-label="Fond du vision board" onChange={(e) => setDb((x) => ({ ...x, settings: { ...x.settings, visionBg: e.target.value } }))}>
+            <option value="liege">Fond liège</option><option value="points">Grille pointillée</option><option value="creme">Crème</option>
+          </select>
+        )}
+      </div>
+      <input ref={file} type="file" accept="image/*" hidden onChange={onFile} />
+    </div>
+  );
+}
+
+// ---------------- FORMES & BLOCS ----------------
+const Y = (y) => 30 + y * 0.6; // garde le haut de page libre pour les outils
+const TEMPLATES = {
+  'Mindmap nuages': () => [
+    { shape: 'nuage', x: 50, y: Y(50), w: 46, ar: 0.7, fill: '#dfe7fd', text: 'Idée centrale' },
+    ...[[24, 8], [76, 8], [24, 98], [76, 98]].map(([x, y], i) => ({ shape: 'nuage', x, y: Y(y), w: 32, ar: 0.7, fill: SHAPE_FILLS[i], text: '' })),
+  ],
+  Hexagones: () => [[30, 8], [70, 8], [50, 52], [30, 98], [70, 98]].map(([x, y], i) => ({ shape: 'hexagone', x, y: Y(y), w: 34, ar: 0.88, fill: SHAPE_FILLS[i + 1], text: '' })),
+  'Cadres pastel': () => [[50, 12, 80], [27, 80, 40], [73, 80, 40]].map(([x, y, w], i) => ({ shape: 'cadre', x, y: Y(y), w, ar: w > 50 ? 0.42 : 0.9, fill: SHAPE_FILLS[i + 2], text: '', border: i ? 'dashed' : 'solid' })),
+  Bulles: () => [[30, 6], [70, 36], [30, 66], [70, 98]].map(([x, y], i) => ({ shape: 'bulle', x, y: Y(y), w: 42, ar: 0.6, fill: SHAPE_FILLS[i], text: '' })),
+  Rubans: () => [4, 34, 66, 98].map((y, i) => ({ shape: 'ruban', x: 50, y: Y(y), w: 84, ar: 0.26, fill: SHAPE_FILLS[i + 3], text: '' })),
+};
+
+export function ShapesPage({ ctx, side }) {
+  const { addItem, setPlaced } = ctx;
+  const pk = `shapes::${side}`;
+  const [kind, setKind] = useState('nuage');
+  const [fill, setFill] = useState(SHAPE_FILLS[0]);
+  const [border, setBorder] = useState('solid');
+  const applyT = (name) => setPlaced(pk, (cur) => [...cur, ...TEMPLATES[name]().map((s) => ({ id: uid(), kind: 'shape', border: 'solid', rot: 0, ...s }))]);
+  return (
+    <div className="pg-in">
+      {side === 0 && <Head title="Formes & Blocs" sub="Écrivez au clavier ou au stylet dans chaque forme" />}
+      <div className="stools">
+        <span className="sl"><Sparkles size={13} /> Modèles</span>
+        {Object.keys(TEMPLATES).map((t) => <button key={t} onClick={() => applyT(t)}>{t}</button>)}
+      </div>
+      <div className="stools">
+        <span className="sl"><ShapesIcon size={13} /> Forme</span>
+        <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Type de forme">{SHAPE_KINDS.map((k) => <option key={k}>{k}</option>)}</select>
+        {SHAPE_FILLS.map((c) => <button key={c} className={'sw' + (fill === c ? ' on' : '')} style={{ background: c }} aria-label={`Couleur ${c}`} onClick={() => setFill(c)} />)}
+        <select value={border} onChange={(e) => setBorder(e.target.value)} aria-label="Bordure"><option value="solid">continue</option><option value="dashed">pointillée</option></select>
+        <button className="pri" onClick={() => addItem(pk, { kind: 'shape', shape: kind, fill, border, text: '', w: 40, ar: kind === 'ruban' ? 0.3 : 0.75 })}><Plus size={14} /> Insérer</button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- STICKERS & AVATARS ----------------
+export function StickerLibrary({ ctx, compact, onPick, onPinMood, initialTab = 'energie' }) {
+  const { db, setDb, readImage } = ctx;
+  const [tab, setTab] = useState(initialTab);
+  const file = useRef(null);
+  const tabs = [...ALL_CATS.map((c) => ({ id: c.id, name: c.name })), { id: 'avatars', name: 'Avatars' }, { id: 'canva', name: 'Mes stickers Canva' }];
+  const importPng = async (e) => {
+    const files = [...(e.target.files || [])]; e.target.value = '';
+    const added = [];
+    for (const f of files) added.push({ id: uid(), src: await readImage(f, 600, 'image/png') });
+    setDb((x) => ({ ...x, custom: [...(x.custom || []), ...added] }));
+    setTab('canva');
+  };
+  const cat = ALL_CATS.find((c) => c.id === tab);
+  return (
+    <div className={'lib' + (compact ? ' compact' : '')}>
+      <div className="lib-tabs scroll">
+        {tabs.map((t) => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.name}</button>)}
+      </div>
+      <button className="import" onClick={() => file.current.click()}><Upload size={15} /> Importer mes stickers Canva (PNG)</button>
+      <input ref={file} type="file" accept="image/png,image/*" multiple hidden onChange={importPng} />
+      <div className="lib-grid">
+        {cat && cat.items.map((it) => (
+          <div key={it.id} className="lib-cell">
+            <button className="lib-it" onClick={() => onPick(it.t ? { kind: 'badge', ref: it.id, w: 30 } : { kind: 'mood', ref: it.id, w: 24 })}>
+              {it.t ? <Badge b={it} /> : <MoodSticker m={it} />}
+            </button>
+            {onPinMood && !it.t && <button className="pin" aria-label={`Épingler ${it.l} en humeur du jour`} onClick={() => onPinMood(it.id)}>📌</button>}
+          </div>
+        ))}
+        {tab === 'avatars' && AVATAR_PRESETS.map((a) => (
+          <button key={a.name} className="lib-it av" onClick={() => onPick({ kind: 'avatar', cfg: a.cfg, label: a.name, w: 22 })}>
+            <Avatar cfg={a.cfg} /><span>{a.name}</span>
+          </button>
+        ))}
+        {tab === 'canva' && (db.custom || []).map((c) => (
+          <div key={c.id} className="lib-cell">
+            <button className="lib-it img" onClick={() => onPick({ kind: 'image', src: c.src, w: 28 })}><img src={c.src} alt="Sticker importé" /></button>
+            <button className="pin" aria-label="Retirer de la bibliothèque" onClick={() => setDb((x) => ({ ...x, custom: x.custom.filter((y) => y.id !== c.id) }))}>✕</button>
+          </div>
+        ))}
+        {tab === 'canva' && !(db.custom || []).length && <p className="hint">Exportez votre planche Canva en PNG, puis importez-la ici : chaque image devient un sticker réutilisable.</p>}
+      </div>
+    </div>
+  );
+}
+
+export function StickersLeft({ ctx }) {
+  return (
+    <div className="pg-in">
+      <Head title="Stickers & Avatars" sub="Touchez un élément pour le coller sur la page de droite" />
+      <StickerLibrary ctx={ctx} onPick={(it) => ctx.addItem('stickers::1', { ...it, x: 15 + Math.random() * 70, y: 80 + Math.random() * 10 })} />
+    </div>
+  );
+}
+
+const OPT_LABELS = { skin: 'Peau', hair: 'Coiffure', hairColor: 'Cheveux', glasses: 'Lunettes', outfit: 'Tenue', expr: 'Expression', extra: 'Accessoire', bg: 'Fond' };
+export function AvatarMaker({ ctx }) {
+  const { db, setDb, addItem, date } = ctx;
+  const cfg = db.avatar;
+  const set = (k, v) => setDb((x) => ({ ...x, avatar: { ...x.avatar, [k]: v } }));
+  const rand = () => setDb((x) => ({ ...x, avatar: Object.fromEntries(Object.entries(AVATAR_OPTIONS).map(([k, arr]) => [k, Math.floor(Math.random() * arr.length)])) }));
+  return (
+    <div className="pg-in">
+      <Label>Créateur d'avatar</Label>
+      <div className="maker">
+        <div className="prev"><Avatar cfg={cfg} /></div>
+        <div className="opts">
+          {Object.entries(AVATAR_OPTIONS).map(([k, arr]) => (
+            <div key={k} className="opt">
+              <span>{OPT_LABELS[k]}</span>
+              <div>
+                {arr.map((v, i) => (k === 'skin' || k === 'hairColor' || k === 'bg')
+                  ? <button key={i} className={'sw' + (cfg[k] === i ? ' on' : '')} style={{ background: v }} aria-label={`${OPT_LABELS[k]} ${i + 1}`} onClick={() => set(k, i)} />
+                  : <button key={i} className={'chip' + (cfg[k] === i ? ' on' : '')} onClick={() => set(k, i)}>{v}</button>)}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="maker-act">
+        <button onClick={rand}><Shuffle size={14} /> Au hasard</button>
+        <button className="pri" onClick={() => addItem('stickers::1', { kind: 'avatar', cfg: { ...cfg }, w: 22, x: 15 + Math.random() * 70, y: 84 })}><Plus size={14} /> Coller ici</button>
+        <button className="pri" onClick={() => { addItem(`day:${ymd(date)}:0`, { kind: 'avatar', cfg: { ...cfg }, w: 20, x: 82, y: 12 }); ctx.toast('Avatar ajouté à la page du jour'); }}><CalendarPlus size={14} /> Page du jour</button>
+      </div>
+      <div className="lbl small">Ma planche (déplacez librement)</div>
+    </div>
+  );
+}
+
+// ---------------- SYNCHRO ----------------
+// Partage natif (feuille de partage Android / iPhone) : Gmail, Drive, Agenda…
+export async function shareFile(filename, text, type, toast) {
+  try {
+    const file = new File([text], filename, { type });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: filename }); return true; }
+  } catch (e) { if (e && e.name === 'AbortError') return true; }
+  toast('Partage non disponible ici : utilisez Exporter');
+  return false;
+}
+const canShareFiles = () => { try { return !!(navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.ics', { type: 'text/calendar' })] })); } catch { return false; } };
+
+export function SyncLeft({ ctx }) {
+  const { db, setDb, saveFile, toast } = ctx;
+  const file = useRef(null);
+  const [f, setF] = useState({ title: '', date: ymd(ctx.date), start: '09:00', end: '10:00', allDay: false, location: '' });
+  const upcoming = [...db.events].filter((e) => new Date(e.end || e.start) >= new Date(Date.now() - 864e5)).sort((a, b) => new Date(a.start) - new Date(b.start)).slice(0, 40);
+  const onIcs = async (e) => {
+    const fl = e.target.files?.[0]; e.target.value = '';
+    if (!fl) return;
+    const evs = parseICS(await fl.text());
+    setDb((x) => { const ids = new Set(x.events.map((y) => y.id)); return { ...x, events: [...x.events, ...evs.filter((y) => !ids.has(y.id))] }; });
+    toast(`${evs.length} événement(s) importé(s)`);
+  };
+  const add = () => {
+    if (!f.title.trim()) return;
+    const [y, m, d] = f.date.split('-').map(Number);
+    const [sh, sm] = f.start.split(':').map(Number), [eh, em] = f.end.split(':').map(Number);
+    const s = f.allDay ? new Date(y, m - 1, d) : new Date(y, m - 1, d, sh, sm);
+    const en = f.allDay ? new Date(y, m - 1, d + 1) : new Date(y, m - 1, d, eh, em);
+    setDb((x) => ({ ...x, events: [...x.events, { id: uid(), title: f.title.trim(), start: s.toISOString(), end: (en > s ? en : new Date(+s + 36e5)).toISOString(), allDay: f.allDay, location: f.location, desc: '', source: 'carnet' }] }));
+    setF({ ...f, title: '', location: '' });
+    toast('Événement ajouté');
+  };
+  return (
+    <div className="pg-in sync">
+      <Head title="Synchro Agenda" sub="Google Agenda · Tablette Android · iPhone · Ordinateur (.ics)" />
+      <div className="sync-act">
+        <button onClick={() => file.current.click()}><Upload size={14} /> Importer un .ics</button>
+        <button className="pri" onClick={() => saveFile('mon-agenda.ics', buildICS(db.events))}><Download size={14} /> Exporter tout en .ics</button>
+        {canShareFiles() && <button onClick={() => shareFile('mon-agenda.ics', buildICS(db.events), 'text/calendar', toast)}><Share2 size={14} /> Partager (.ics)</button>}
+      </div>
+      <input ref={file} type="file" accept=".ics,text/calendar" hidden onChange={onIcs} />
+      <div className="evform">
+        <input className="hw" placeholder="Nouvel événement" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+        <input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} aria-label="Date" />
+        {!f.allDay && <><input type="time" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} aria-label="Début" /><input type="time" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} aria-label="Fin" /></>}
+        <label className="ck"><input type="checkbox" checked={f.allDay} onChange={(e) => setF({ ...f, allDay: e.target.checked })} /> Journée</label>
+        <button className="pri" onClick={add}><Plus size={14} /> Ajouter</button>
+      </div>
+      <div className="evlist">
+        {upcoming.map((e) => (
+          <div key={e.id} className="evi">
+            <div className="d"><b>{new Date(e.start).getDate()}</b><span>{MONTHS_LONG[new Date(e.start).getMonth()].slice(0, 4)}</span></div>
+            <div className="t"><b>{e.title}</b><span>{e.allDay ? 'Toute la journée' : `${fmtTime(e.start)} – ${fmtTime(e.end)}`}{e.location ? ` · ${e.location}` : ''}{e.source === 'ics' ? ' · importé' : ''}</span></div>
+            <a className="ib" href={googleLink(e)} target="_blank" rel="noopener noreferrer" title="Ajouter à Google Agenda" aria-label="Ajouter à Google Agenda"><CalendarPlus size={15} /></a>
+            <button className="ib" title="Fichier .ics (iPhone)" aria-label="Fichier .ics pour iPhone" onClick={() => saveFile(`${e.title.replace(/[^\w\- ]+/g, '').trim() || 'evenement'}.ics`, buildICS([e]))}><Download size={15} /></button>
+            <button className="ib" aria-label="Supprimer" onClick={() => setDb((x) => ({ ...x, events: x.events.filter((y) => y.id !== e.id) }))}><Trash2 size={15} /></button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const isAndroid = () => /Android/i.test(navigator.userAgent);
+const isIOS = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const HELP = {
+  tablette: [
+    ['Ajouter 1 événement', "touchez l'icône calendrier à côté de l'événement : l'appli Google Agenda (ou la page Google Agenda) s'ouvre avec l'événement prérempli, il suffit d'Enregistrer."],
+    ['Envoyer tout le carnet', "touchez « Partager (.ics) » puis choisissez Gmail (envoyez-le-vous) ou Drive. Dans Gmail, ouvrez la pièce jointe et choisissez « Ajouter à l'agenda »."],
+    ['Importer tout le fichier dans Google Agenda', "dans Chrome, ouvrez calendar.google.com, menu ⋮ › cochez « Version pour ordinateur », puis ⚙ Paramètres › Importer et exporter › Importer : choisissez mon-agenda.ics dans Téléchargements. (L'appli Google Agenda d'Android ne sait pas importer de fichier .ics.)"],
+    ['Récupérer vos rendez-vous Google', "même page en version ordinateur › Exporter : un .zip arrive dans Téléchargements. Ouvrez-le avec l'appli Fichiers (Extraire), puis ici « Importer un .ics » et choisissez le fichier .ics extrait."],
+    ['Vers l\'iPhone', "« Exporter JSON » sur la tablette, envoyez le fichier par mail, Drive ou Quick Share, puis « Importer JSON » sur l'iPhone. Même chose dans l'autre sens."],
+  ],
+  iphone: [
+    ['Ajouter 1 événement', "l'icône calendrier ouvre Google Agenda ; la flèche ↓ crée un .ics que Calendrier iPhone propose d'ajouter."],
+    ['Envoyer tout le carnet', "« Exporter tout en .ics » (ou Partager) puis « Ajouter tout » dans Calendrier."],
+    ['Récupérer vos rendez-vous iCloud', "sur iCloud.com › Calendrier, partagez le calendrier en public et téléchargez le .ics, puis « Importer un .ics » ici."],
+    ['Vers la tablette', "« Exporter JSON », envoyez le fichier (mail, Drive), puis « Importer JSON » sur la tablette."],
+  ],
+  ordinateur: [
+    ['Google Agenda', "Paramètres › Importation et exportation › Exporter, puis « Importer un .ics » ici. Dans l'autre sens : Importer, et choisissez mon-agenda.ics."],
+    ['Outlook / Apple Calendrier', "ouvrez simplement le fichier mon-agenda.ics exporté."],
+  ],
+};
+function SyncHelp() {
+  const [dev, setDev] = useState(() => (isAndroid() ? 'tablette' : isIOS() ? 'iphone' : 'ordinateur'));
+  const tabs = [['tablette', 'Tablette Android', Tablet], ['iphone', 'iPhone', Smartphone], ['ordinateur', 'Ordinateur', Monitor]];
+  return (
+    <div className="synchelp">
+      <div className="devtabs">
+        {tabs.map(([id, l, I]) => <button key={id} className={dev === id ? 'on' : ''} onClick={() => setDev(id)}><I size={14} /> {l}</button>)}
+      </div>
+      <ol className="help steps">
+        {HELP[dev].map(([t, d]) => <li key={t}><b>{t} :</b> {d}</li>)}
+      </ol>
+    </div>
+  );
+}
+
+export function SyncRight({ ctx }) {
+  const { db, setDb, saveFile, toast, resetDemo } = ctx;
+  const file = useRef(null);
+  const [paste, setPaste] = useState('');
+  const load = (txt) => {
+    try {
+      const d = JSON.parse(txt);
+      if (!d || !d.settings || !d.days) throw new Error('format');
+      setDb(d); toast('Carnet importé ✓'); setPaste('');
+    } catch { toast('Fichier JSON non reconnu'); }
+  };
+  const copy = async () => { try { await navigator.clipboard.writeText(JSON.stringify(db)); toast('Carnet copié dans le presse-papiers'); } catch { toast('Copie refusée par le navigateur'); } };
+  return (
+    <div className="pg-in sync">
+      <div className="lbl">Sauvegarde du carnet</div>
+      <p className="help">Tout est enregistré automatiquement sur cet appareil. Pour passer de l'iPhone à la tablette Android, exportez le carnet en JSON puis importez-le sur l'autre appareil.</p>
+      <div className="sync-act">
+        <button className="pri" onClick={() => saveFile('mon-carnet.json', JSON.stringify(db))}><FileJson size={14} /> Exporter JSON</button>
+        {canShareFiles() && <button onClick={() => shareFile('mon-carnet.json', JSON.stringify(db), 'application/json', toast)}><Share2 size={14} /> Partager</button>}
+        <button onClick={copy}><Copy size={14} /> Copier</button>
+        <button onClick={() => file.current.click()}><Upload size={14} /> Importer JSON</button>
+      </div>
+      <input ref={file} type="file" accept=".json,application/json" hidden onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) load(await f.text()); }} />
+      <textarea className="paste" placeholder="…ou collez ici le contenu JSON du carnet" value={paste} onChange={(e) => setPaste(e.target.value)} />
+      {paste && <button className="pri wide" onClick={() => load(paste)}>Charger ce carnet</button>}
+      <div className="lbl">Mode d'emploi</div>
+      <SyncHelp />
+      <button className="ghost" onClick={resetDemo}><RefreshCw size={14} /> Recharger le carnet d'exemple</button>
+    </div>
+  );
+}

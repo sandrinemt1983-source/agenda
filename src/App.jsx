@@ -1,0 +1,504 @@
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import {
+  BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2,
+} from 'lucide-react';
+import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, homeDate, clampRange, holidayEvents } from './data.js';
+import { ymd, uid } from './ics.js';
+import { seed } from './seed.js';
+import { InkLayer } from './ink.jsx';
+import { PlacedLayer } from './items.jsx';
+import { LockScreen, LockSettings, readLock } from './lock.jsx';
+import {
+  DayLeft, DayRight, WeekLeft, WeekRight, MonthLeft, MonthRight, VisionPage, ShapesPage, StickersLeft, AvatarMaker,
+  SyncLeft, SyncRight, StickerLibrary, mondayOf,
+} from './views.jsx';
+
+const KEY = 'agenda-digital-2026-2027';
+const OLD_KEYS = ['agenda-digital-v1', 'agenda-digital-2027']; // versions 2026 puis 2027
+
+// Fusionne les carnets des versions précédentes (notes 2026 + notes 2027)
+function merge(a, b) {
+  const byId = (x, y) => { const m = new Map(); [...x, ...y].forEach((e) => m.set(e.id, e)); return [...m.values()]; };
+  const habits = byId(a.habits || [], []).map((h) => ({ ...h }));
+  for (const h of b.habits || []) {
+    const same = habits.find((x) => x.id === h.id || x.name === h.name);
+    if (same) same.checks = { ...same.checks, ...h.checks }; else habits.push(h);
+  }
+  return {
+    ...a,
+    settings: { ...a.settings, ...b.settings },
+    days: { ...a.days, ...b.days }, weekNotes: { ...a.weekNotes, ...b.weekNotes }, monthNotes: { ...a.monthNotes, ...b.monthNotes },
+    placed: { ...a.placed, ...b.placed }, ink: { ...a.ink, ...b.ink },
+    events: byId(a.events || [], b.events || []), custom: byId(a.custom || [], b.custom || []), habits,
+    avatar: b.avatar || a.avatar,
+  };
+}
+const load = () => {
+  try {
+    const s = localStorage.getItem(KEY); if (s) return JSON.parse(s);
+    const olds = OLD_KEYS.map((k) => localStorage.getItem(k)).filter(Boolean).map((t) => JSON.parse(t));
+    if (olds.length) {
+      const d = olds.reduce(merge);
+      d.events = [...d.events.filter((e) => !String(e.id).startsWith('ferie-')), ...holidayEvents()];
+      if (/^Mon Agenda( 2027)?$/.test(d.settings.title)) d.settings.title = 'Mon Agenda 2026/2027';
+      return d;
+    }
+  } catch { /* */ }
+  return seed();
+};
+
+const PEN_COLORS = ['#2b2430', '#5b6fb5', '#c25b6e', '#4f8a6a', '#d18b3c', '#8a63c9'];
+const HL_COLORS = ['#ffe17a', '#ffb3c7', '#b8e6c4', '#b9d7ff', '#e0c4ff', '#ffd0a6'];
+const TOOLS = [
+  { id: 'pen', l: 'Stylo fin', I: Pen, size: 2.2 },
+  { id: 'marker', l: 'Feutre', I: Brush, size: 5 },
+  { id: 'highlighter', l: 'Surligneur', I: Highlighter, size: 16 },
+  { id: 'eraser', l: 'Gomme', I: Eraser, size: 20 },
+];
+
+// ---------- Couverture ----------
+function CoverArt({ id }) {
+  if (id === 'fleuri') return (
+    <svg className="cv-art" viewBox="0 0 100 140" preserveAspectRatio="xMidYMid slice">
+      <defs><pattern id="fl" width="34" height="34" patternUnits="userSpaceOnUse">
+        {[[8, 8, '#f3b6c3'], [26, 22, '#f9e1a8'], [12, 28, '#c9b8ea']].map(([x, y, c], i) => (
+          <g key={i} transform={`translate(${x} ${y})`}>
+            {[0, 72, 144, 216, 288].map((r) => <ellipse key={r} cx="0" cy="-3.2" rx="2.2" ry="3.4" fill={c} transform={`rotate(${r})`} />)}
+            <circle r="1.6" fill="#fff4d6" />
+          </g>))}
+        <path d="M17 2 q3 5 0 9 M2 20 q5 2 6 7" stroke="#7fa68c" strokeWidth="1" fill="none" />
+      </pattern></defs>
+      <rect width="100" height="140" fill="#26332c" /><rect width="100" height="140" fill="url(#fl)" />
+    </svg>);
+  if (id === 'arcenciel') return (
+    <svg className="cv-art" viewBox="0 0 100 140" preserveAspectRatio="xMidYMid slice">
+      <rect width="100" height="140" fill="#fff6ef" />
+      {['#f7b7c0', '#fbcfa8', '#fbe7a6', '#c9e8bd', '#b9def0', '#cfc7f2'].map((c, i) => <circle key={c} cx="50" cy="140" r={70 - i * 9} fill={c} />)}
+      <circle cx="50" cy="140" r="16" fill="#fff6ef" />
+      {[[18, 22], [80, 34], [70, 14]].map(([x, y], i) => <path key={i} d={`M${x} ${y} l1.5 3.5 3.5 1.5 -3.5 1.5 -1.5 3.5 -1.5 -3.5 -3.5 -1.5 3.5 -1.5z`} fill="#f2c26b" />)}
+    </svg>);
+  if (id === 'beige') return (
+    <svg className="cv-art" viewBox="0 0 100 140" preserveAspectRatio="xMidYMid slice">
+      <rect width="100" height="140" fill="#e8dccb" />
+      {Array.from({ length: 70 }, (_, i) => <line key={i} x1="0" y1={i * 2} x2="100" y2={i * 2} stroke="#dccfbb" strokeWidth=".4" />)}
+      <rect x="9" y="9" width="82" height="122" fill="none" stroke="#b9a68c" strokeWidth=".6" />
+      <circle cx="50" cy="104" r="7" fill="none" stroke="#b9a68c" strokeWidth=".6" />
+    </svg>);
+  if (id === 'terracotta') return (
+    <svg className="cv-art" viewBox="0 0 100 140" preserveAspectRatio="xMidYMid slice">
+      <rect width="100" height="140" fill="#c8735a" />
+      <path d="M10 140 V96 a22 22 0 0 1 44 0 V140z" fill="#e7a98b" />
+      <path d="M50 140 V108 a20 20 0 0 1 40 0 V140z" fill="#a85a42" />
+      <circle cx="72" cy="40" r="13" fill="#f2c79a" />
+      <path d="M0 126 q25 -10 50 0 t50 0 V140 H0z" fill="#f1d8c4" />
+    </svg>);
+  return (
+    <svg className="cv-art" viewBox="0 0 100 140" preserveAspectRatio="xMidYMid slice">
+      <filter id="mb"><feTurbulence type="fractalNoise" baseFrequency=".018 .05" numOctaves="4" seed="7" /><feColorMatrix values="0 0 0 0 .55  0 0 0 0 .55  0 0 0 0 .6  0 0 0 -2.4 1.25" /></filter>
+      <rect width="100" height="140" fill="#f4f1ec" /><rect width="100" height="140" filter="url(#mb)" opacity=".7" />
+      <path d="M-5 30 C30 50 40 20 105 70 M-5 100 C40 80 60 120 105 95" stroke="#c9b37a" strokeWidth=".5" fill="none" opacity=".8" />
+    </svg>);
+}
+
+function Spiral({ n, vertical = true }) {
+  return <div className={'spiral' + (vertical ? '' : ' h')}>{Array.from({ length: n }, (_, i) => <span key={i} className="ring"><i /></span>)}</div>;
+}
+
+function Cover({ s, setS, onOpen }) {
+  const [opening, setOpening] = useState(false);
+  const st = useRef(null);
+  const open = () => { if (opening) return; setOpening(true); setTimeout(onOpen, 650); };
+  return (
+    <div className="cover-screen">
+      <div className={'cover-book' + (opening ? ' opening' : '')}
+        onPointerDown={(e) => { st.current = e.clientX; }}
+        onPointerUp={(e) => { if (st.current != null && (st.current - e.clientX > 50 || Math.abs(st.current - e.clientX) < 8) && !e.target.closest('.cv-label')) open(); st.current = null; }}>
+        <CoverArt id={s.cover} />
+        <Spiral n={16} />
+        <div className="cv-label" onPointerDown={(e) => e.stopPropagation()}>
+          <input value={s.title} onChange={(e) => setS({ title: e.target.value })} aria-label="Titre du carnet" style={{ fontFamily: FONTS[s.font].css }} />
+          <span>2026 – 2027 · organisation & douceur</span>
+        </div>
+        <div className="cv-hint">Touchez ou glissez vers la gauche pour ouvrir</div>
+      </div>
+      <div className="cover-pick">
+        {Object.entries(COVERS).map(([id, c]) => (
+          <button key={id} className={s.cover === id ? 'on' : ''} onClick={() => setS({ cover: id })}>
+            <span className="mini"><CoverArt id={id} /></span>{c.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ---------- Fichiers : téléchargement via la plateforme, sinon copie ----------
+let dlP = null;
+const getDl = () => { if (!dlP) dlP = Promise.resolve(window.claude?.use ? window.claude.use('downloads') : null).catch(() => null); return dlP; };
+function useSaveFile(setFileModal, toast) {
+  useEffect(() => { getDl(); }, []);
+  return useCallback(async (filename, data) => {
+    try {
+      const dl = await Promise.race([getDl(), new Promise((r) => setTimeout(() => r(null), 1500))]);
+      if (dl) { await dl.save({ filename, data }); toast('Fichier enregistré'); return; }
+      if (!window.claude) {
+        // Site autonome (Netlify) : téléchargement classique
+        const url = URL.createObjectURL(new Blob([data], { type: filename.endsWith('.ics') ? 'text/calendar' : 'application/json' }));
+        const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000); toast('Fichier téléchargé'); return;
+      }
+    } catch (err) {
+      if (err?.code === 'declined') return;
+    }
+    setFileModal({ filename, data });
+  }, [setFileModal, toast]);
+}
+
+function readImage(file, max, type) {
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onerror = rej;
+    fr.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        res(c.toDataURL(type, 0.82));
+      };
+      img.onerror = () => res(fr.result);
+      img.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+
+// ---------- Mesure de l'espace disponible ----------
+function useBox(ref, dep) {
+  const [b, setB] = useState({ w: 800, h: 600 });
+  useEffect(() => {
+    if (!ref.current) return undefined;
+    const ro = new ResizeObserver(() => { const r = ref.current.getBoundingClientRect(); setB({ w: r.width, h: r.height }); });
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, [dep]);
+  return b;
+}
+
+export default function App() {
+  const [db, setDb] = useState(load);
+  const [open, setOpen] = useState(false);
+  const [view, setView] = useState('day');
+  const [date, setDate] = useState(homeDate);
+  const [mode, setMode] = useState('touch');
+  const [pen, setPen] = useState({ tool: 'pen', color: PEN_COLORS[0], size: 2.2 });
+  const [allowFinger, setAllowFinger] = useState(true);
+  const [drawer, setDrawer] = useState(null); // {tab, pin}
+  const [settings, setSettings] = useState(false);
+  const [locked, setLocked] = useState(() => !!readLock());
+  const [selected, setSelected] = useState(null);
+  const [idx, setIdx] = useState(0);
+  const [anim, setAnim] = useState('');
+  const [toastMsg, setToastMsg] = useState('');
+  const [fileModal, setFileModal] = useState(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [full, setFull] = useState(null); // null | 'native' | 'immersif'
+  useEffect(() => {
+    const f = () => { if (!(document.fullscreenElement || document.webkitFullscreenElement)) setFull((v) => (v === 'native' ? null : v)); };
+    document.addEventListener('fullscreenchange', f); document.addEventListener('webkitfullscreenchange', f);
+    return () => { document.removeEventListener('fullscreenchange', f); document.removeEventListener('webkitfullscreenchange', f); };
+  }, []);
+  // Plein écran natif (tablette Android) ; sinon mode immersif sans barre (iPhone)
+  const toggleFull = async () => {
+    if (full) {
+      setFull(null);
+      try { if (document.fullscreenElement) await document.exitFullscreen(); else if (document.webkitFullscreenElement) document.webkitExitFullscreen(); } catch { /* */ }
+      return;
+    }
+    const el = document.documentElement;
+    try {
+      if (el.requestFullscreen) { await el.requestFullscreen({ navigationUI: 'hide' }); setFull('native'); return; }
+      if (el.webkitRequestFullscreen) { el.webkitRequestFullscreen(); setFull('native'); return; }
+    } catch { /* refusé : mode immersif */ }
+    setFull('immersif');
+  };
+  const history = useRef([]);
+  const lastPage = useRef(null);
+  const area = useRef(null);
+  const box = useBox(area, open);
+
+  const toast = useCallback((m) => { setToastMsg(m); clearTimeout(toast.t); toast.t = setTimeout(() => setToastMsg(''), 2400); }, []);
+  const saveFile = useSaveFile(setFileModal, toast);
+
+  // Sauvegarde automatique
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('Mémoire pleine : exportez le carnet en JSON et retirez quelques photos'); }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [db]);
+
+  const s = db.settings;
+  const th = THEMES[s.theme] || THEMES.rose;
+  const font = FONTS[s.font] || FONTS.caveat;
+  const setS = (p) => setDb((x) => ({ ...x, settings: { ...x.settings, ...p } }));
+
+  // Mise en page : double page en paysage large, sinon page unique
+  const dual = box.w > box.h && box.w >= 760;
+  const TAB_H = 38, SIDE_W = dual ? 40 : 30, SPINE = dual ? 34 : 0;
+  let pageH, pageW, AR = 0.72;
+  if (dual) { pageH = Math.min(box.h - TAB_H - 10, (box.w - SIDE_W - SPINE - 16) / 2 / AR); }
+  else {
+    const aw = box.w - SIDE_W - 22, ah = box.h - TAB_H - 50;
+    AR = Math.max(0.52, Math.min(0.72, aw / ah));
+    pageH = Math.min(ah, aw / AR);
+  }
+  pageH = Math.max(300, Math.floor(pageH)); pageW = Math.floor(pageH * AR);
+
+  const dated = ['day', 'week', 'month'].includes(view);
+  const period = view === 'day' ? ymd(date) : view === 'week' ? ymd(mondayOf(date)) : view === 'month' ? `${date.getFullYear()}-${date.getMonth() + 1}` : '';
+  const pk = (side) => `${view}:${period}:${side}`;
+
+  const step = (dir) => {
+    const d = new Date(date);
+    if (view === 'day') d.setDate(d.getDate() + dir);
+    else if (view === 'week') d.setDate(d.getDate() + 7 * dir);
+    else if (view === 'month') { d.setDate(1); d.setMonth(d.getMonth() + dir); }
+    const out = view === 'week' ? (mondayOf(d) > LAST || +mondayOf(d) + 6 * 864e5 < +FIRST) : view === 'month' ? (d < new Date(FIRST.getFullYear(), FIRST.getMonth(), 1) || d > LAST) : (d < FIRST || d > LAST);
+    if (out) { toast(dir > 0 ? 'Fin du carnet (décembre 2027)' : 'Début du carnet (janvier 2026)'); return false; }
+    setDate(d); setSelected(null);
+    setAnim(dir > 0 ? 'in-r' : 'in-l');
+    return true;
+  };
+  const turn = (dir) => {
+    if (dual) { if (dated) step(dir); return; }
+    if (dir > 0) { if (idx === 0) { setIdx(1); setAnim('in-r'); } else if (dated && step(1)) setIdx(0); }
+    else { if (idx === 1) { setIdx(0); setAnim('in-l'); } else if (dated && step(-1)) setIdx(1); }
+  };
+  const go = (v, d) => { setView(v); if (d) setDate(clampRange(new Date(d))); setIdx(0); setSelected(null); setAnim('in-r'); };
+
+  const setDay = (k, p) => setDb((x) => ({ ...x, days: { ...x.days, [k]: { ...(x.days[k] || {}), ...p } } }));
+  const setPlaced = (key, fn) => setDb((x) => ({ ...x, placed: { ...x.placed, [key]: typeof fn === 'function' ? fn(x.placed[key] || []) : fn } }));
+  const addItem = (key, it) => {
+    const item = { id: uid(), x: 50 + (Math.random() * 20 - 10), y: 45 + (Math.random() * 20 - 10), rot: Math.round(Math.random() * 10 - 5), ...it };
+    setPlaced(key, (cur) => [...cur, item]);
+    setSelected(item.id);
+    setMode('touch');
+  };
+  const visibleKeys = dual ? [pk(0), pk(1)] : [pk(idx)];
+  const targetPage = () => (lastPage.current && visibleKeys.includes(lastPage.current) ? lastPage.current : visibleKeys[visibleKeys.length - 1]);
+
+  const commitStroke = (key, st) => {
+    setDb((x) => ({ ...x, ink: { ...x.ink, [key]: [...(x.ink[key] || []), st] } }));
+    history.current.push(key); lastPage.current = key;
+  };
+  const undo = () => {
+    const key = history.current.pop() || targetPage();
+    setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).slice(0, -1) } }));
+  };
+  const clearInk = () => setDb((x) => { const ink = { ...x.ink }; visibleKeys.forEach((k) => delete ink[k]); return { ...x, ink }; });
+
+  const pinMood = (ref) => { setDay(ymd(date), { mood: ref }); toast('Humeur du jour épinglée 📌'); };
+
+  const ctx = {
+    db, setDb, date, setDay, setPlaced, addItem, go, nav: step, readImage, saveFile, toast, dual,
+    openDrawer: (tab, pin) => setDrawer({ tab, pin }),
+    resetDemo: () => setConfirmReset(true),
+  };
+
+  const PAGES = {
+    day: [DayLeft, DayRight], week: [WeekLeft, WeekRight], month: [MonthLeft, MonthRight],
+    vision: [VisionPage, VisionPage], shapes: [ShapesPage, ShapesPage], stickers: [StickersLeft, AvatarMaker], sync: [SyncLeft, SyncRight],
+  }[view];
+
+  // Balayage (mode tactile, page unique ou double)
+  const sw = useRef(null);
+  const swDown = (e) => { if (mode !== 'touch' || e.target.closest('.item,.itemtools,input,textarea,select')) { sw.current = null; return; } sw.current = { x: e.clientX, y: e.clientY, t: Date.now() }; };
+  const swUp = (e) => {
+    const o = sw.current; sw.current = null; if (!o) return;
+    const dx = e.clientX - o.x, dy = e.clientY - o.y;
+    if (Math.abs(dx) > 60 && Math.abs(dy) < Math.abs(dx) * 0.6 && Date.now() - o.t < 800) turn(dx < 0 ? 1 : -1);
+  };
+
+  useEffect(() => {
+    const k = (e) => {
+      if (!open || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+      if (e.key === 'ArrowRight') turn(1); if (e.key === 'ArrowLeft') turn(-1);
+      if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); undo(); }
+    };
+    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
+  });
+
+  const visionBg = view === 'vision' ? ' vbg-' + (s.visionBg || 'liege') : '';
+  const renderPage = (side) => {
+    const P = PAGES[side];
+    const key = pk(side);
+    return (
+      <div key={key + anim} className={'page ' + (side === 0 ? 'left' : 'right') + visionBg + (dual ? '' : ' single ' + anim)}
+        style={{ width: pageW, height: pageH }}
+        onPointerDown={(e) => { lastPage.current = key; if (!e.target.closest('.item,.itemtools')) setSelected(null); }}>
+        <div className="content"><P ctx={ctx} side={side} /></div>
+        <PlacedLayer items={db.placed[key] || []} interactive={mode === 'touch'} selected={selected} setSelected={setSelected}
+          onChange={(arr) => setPlaced(key, arr)} onPin={view === 'day' ? pinMood : null} />
+        <InkLayer strokes={db.ink[key]} active={mode === 'pen'} pen={pen} allowFinger={allowFinger} onCommit={(st) => commitStroke(key, st)} />
+        {!dual && <div className="holes">{Array.from({ length: Math.floor(pageH / 26) }, (_, i) => <i key={i} />)}</div>}
+      </div>
+    );
+  };
+
+  const cssVars = {
+    '--paper': th.paper, '--line': th.line, '--accent': th.accent, '--soft': th.soft, '--deep': th.deep, '--desk': th.desk,
+    '--hand': font.css, '--hs': font.scale, '--text': s.textColor,
+  };
+
+  if (locked) return <div className="app" style={cssVars}><LockScreen title={s.title} onUnlock={() => setLocked(false)} /></div>;
+  if (!open) return <div className="app" style={cssVars}><Cover s={s} setS={setS} onOpen={() => setOpen(true)} /></div>;
+
+  const colors = pen.tool === 'highlighter' ? HL_COLORS : PEN_COLORS;
+  return (
+    <div className={'app' + (full === 'immersif' ? ' immersif' : '')} style={cssVars}>
+      <header className="bar scroll">
+        <button className="tb" onClick={() => { setOpen(false); setSelected(null); }} title="Fermer le carnet"><BookOpen size={18} /><span>Fermer</span></button>
+        <div className="seg" role="group" aria-label="Mode">
+          <button className={mode === 'pen' ? 'on' : ''} onClick={() => { setMode('pen'); setSelected(null); }}><PenTool size={16} /><span>Stylet</span></button>
+          <button className={mode === 'touch' ? 'on' : ''} onClick={() => setMode('touch')}><Hand size={16} /><span>Tactile</span></button>
+        </div>
+        {mode === 'pen' && (
+          <>
+            <div className="seg tools">
+              {TOOLS.map((t) => (
+                <button key={t.id} className={pen.tool === t.id ? 'on' : ''} title={t.l} aria-label={t.l}
+                  onClick={() => setPen((p) => ({ ...p, tool: t.id, size: t.size, color: t.id === 'highlighter' ? HL_COLORS[0] : (p.tool === 'highlighter' ? PEN_COLORS[0] : p.color) }))}><t.I size={17} /></button>
+              ))}
+            </div>
+            {pen.tool !== 'eraser' && (
+              <div className="cols">
+                {colors.map((c) => <button key={c} className={pen.color === c ? 'on' : ''} style={{ background: c }} aria-label={`Couleur ${c}`} onClick={() => setPen((p) => ({ ...p, color: c }))} />)}
+                <label className="cpick" title="Autre couleur"><input type="color" value={pen.color} onChange={(e) => setPen((p) => ({ ...p, color: e.target.value }))} /></label>
+              </div>
+            )}
+            <input className="size" type="range" min="1" max={pen.tool === 'highlighter' || pen.tool === 'eraser' ? 40 : 12} step="0.5" value={pen.size} onChange={(e) => setPen((p) => ({ ...p, size: +e.target.value }))} aria-label="Épaisseur" />
+            <button className="tb" onClick={undo} title="Annuler"><Undo2 size={17} /></button>
+            <button className="tb" onClick={clearInk} title="Effacer l'encre des pages visibles"><Trash size={17} /></button>
+            <button className={'tb' + (allowFinger ? ' on' : '')} onClick={() => setAllowFinger((v) => !v)} title={allowFinger ? 'Le doigt dessine aussi' : 'Stylet uniquement (le doigt est ignoré)'}><Fingerprint size={17} /><span>{allowFinger ? 'Doigt' : 'Stylet seul'}</span></button>
+          </>
+        )}
+        <span className="grow" />
+        <button className="tb" onClick={() => go(view === 'sync' || view === 'vision' || view === 'shapes' || view === 'stickers' ? 'day' : view, homeDate())} title="Aujourd'hui"><CalendarHeart size={17} /><span>Aujourd'hui</span></button>
+        <button className="tb" onClick={() => setDrawer({ tab: 'energie', pin: false })} title="Stickers"><Sticker size={17} /><span>Stickers</span></button>
+        <button className="tb" onClick={() => setSettings(true)} title="Personnaliser"><Palette size={17} /><span>Style</span></button>
+        <button className="tb" onClick={toggleFull} title={full ? 'Quitter le plein écran' : 'Plein écran'}>{full ? <Minimize2 size={17} /> : <Maximize2 size={17} />}<span>{full ? 'Réduire' : 'Plein écran'}</span></button>
+      </header>
+      {full === 'immersif' && (
+        <div className="fab">
+          <button className={mode === 'pen' ? 'on' : ''} onClick={() => { setMode(mode === 'pen' ? 'touch' : 'pen'); setSelected(null); }} title={mode === 'pen' ? 'Mode tactile' : 'Mode stylet'}>{mode === 'pen' ? <PenTool size={18} /> : <Hand size={18} />}</button>
+          {mode === 'pen' && <button onClick={undo} title="Annuler"><Undo2 size={18} /></button>}
+          <button onClick={toggleFull} title="Quitter le plein écran"><Minimize2 size={18} /></button>
+        </div>
+      )}
+
+      <main ref={area} className="desk" onPointerDown={swDown} onPointerUp={swUp}>
+        <div className="book" style={{ width: dual ? pageW * 2 + SPINE + SIDE_W : pageW + SIDE_W + 14 }}>
+          <nav className="toptabs scroll" style={{ height: TAB_H }}>
+            {TABS.map((t) => (
+              <button key={t.id} className={view === t.id ? 'on' : ''} style={{ background: t.color }} onClick={() => go(t.id)}>{t.label}</button>
+            ))}
+          </nav>
+          <div className="spread">
+            {!dual && <Spiral n={Math.floor(pageH / 26)} />}
+            {dual ? <>{renderPage(0)}<div className="spine" style={{ width: SPINE, height: pageH }}><Spiral n={Math.floor(pageH / 26)} /></div>{renderPage(1)}</> : renderPage(idx)}
+            <nav className="sidetabs" style={{ height: pageH, width: SIDE_W }}>
+              {YEARS.map((y) => (
+                <button key={y} className={'yr' + (date.getFullYear() === y ? ' on' : '')} onClick={() => go(view === 'month' || view === 'week' || view === 'day' ? view : 'month', new Date(y, date.getMonth(), Math.min(date.getDate(), 28)))}>
+                  {dual ? y : String(y).slice(2)}
+                </button>
+              ))}
+              {MONTHS.map((m, i) => (
+                <button key={m} style={{ background: MONTH_COLORS[i] }} className={view === 'month' && date.getMonth() === i ? 'on' : ''}
+                  onClick={() => go('month', new Date(date.getFullYear(), i, 1))}>{m}</button>
+              ))}
+            </nav>
+          </div>
+          {!dual && (
+            <div className="pager">
+              <button onClick={() => turn(-1)} aria-label="Page précédente"><ChevronLeft size={18} /></button>
+              <span>{idx === 0 ? 'Page gauche' : 'Page droite'} · balayez pour tourner</span>
+              <button onClick={() => turn(1)} aria-label="Page suivante"><ChevronRight size={18} /></button>
+            </div>
+          )}
+        </div>
+      </main>
+
+      {drawer && (
+        <aside className="drawer" onPointerDown={(e) => e.stopPropagation()}>
+          <div className="dh"><b>Stickers, humeurs & avatars</b><button onClick={() => setDrawer(null)} aria-label="Fermer"><X size={18} /></button></div>
+          {view === 'day' && <p className="dnote">📌 épingle une humeur en haut de la page du jour. Toucher un sticker le colle sur la page.</p>}
+          <StickerLibrary ctx={ctx} compact initialTab={drawer.tab}
+            onPinMood={view === 'day' ? (ref) => { pinMood(ref); if (drawer.pin) setDrawer(null); } : null}
+            onPick={(it) => { addItem(targetPage(), it); toast('Collé sur la page — déplacez-le au doigt'); if (!dual || drawer.pin) setDrawer(null); }} />
+        </aside>
+      )}
+
+      {settings && (
+        <div className="modal" onPointerDown={(e) => e.target === e.currentTarget && setSettings(false)}>
+          <div className="sheet">
+            <div className="dh"><b>Personnaliser mon carnet</b><button onClick={() => setSettings(false)} aria-label="Fermer"><X size={18} /></button></div>
+            <div className="sec">Couverture</div>
+            <div className="covers">
+              {Object.entries(COVERS).map(([id, c]) => (
+                <button key={id} className={s.cover === id ? 'on' : ''} onClick={() => setS({ cover: id })}><span className="mini"><CoverArt id={id} /></span>{c.name}</button>
+              ))}
+            </div>
+            <label className="row"><span>Titre</span><input value={s.title} onChange={(e) => setS({ title: e.target.value })} /></label>
+            <div className="sec">Police d'écriture</div>
+            <div className="opts2">
+              {Object.entries(FONTS).map(([id, f]) => <button key={id} className={s.font === id ? 'on' : ''} style={{ fontFamily: f.css, fontSize: 18 * f.scale }} onClick={() => setS({ font: id })}>{f.name}</button>)}
+            </div>
+            <div className="sec">Thème couleur</div>
+            <div className="opts2">
+              {Object.entries(THEMES).map(([id, t]) => (
+                <button key={id} className={s.theme === id ? 'on' : ''} onClick={() => setS({ theme: id })}>
+                  <span className="dots"><i style={{ background: t.accent }} /><i style={{ background: t.soft }} /><i style={{ background: t.paper }} /></span>{t.name}
+                </button>
+              ))}
+            </div>
+            <div className="sec">Couleur du texte saisi</div>
+            <div className="cols big">
+              {['#4a3b3f', '#2b2430', '#5b6fb5', '#8a4b55', '#4c6b4a', '#8a4a2f', '#5e4c8f'].map((c) => <button key={c} className={s.textColor === c ? 'on' : ''} style={{ background: c }} aria-label={`Texte ${c}`} onClick={() => setS({ textColor: c })} />)}
+              <label className="cpick"><input type="color" value={s.textColor} onChange={(e) => setS({ textColor: e.target.value })} aria-label="Couleur libre" /></label>
+            </div>
+            <div className="sec">Code de verrouillage</div>
+            <LockSettings toast={toast} />
+          </div>
+        </div>
+      )}
+
+      {fileModal && (
+        <div className="modal" onPointerDown={(e) => e.target === e.currentTarget && setFileModal(null)}>
+          <div className="sheet">
+            <div className="dh"><b>{fileModal.filename}</b><button onClick={() => setFileModal(null)} aria-label="Fermer"><X size={18} /></button></div>
+            <p className="help">Le téléchargement direct n'est pas disponible ici. Copiez le contenu, collez-le dans une note ou un fichier texte nommé <b>{fileModal.filename}</b>.</p>
+            <textarea className="paste tall" readOnly value={typeof fileModal.data === 'string' ? fileModal.data : ''} />
+            <button className="pri wide" onClick={async () => { try { await navigator.clipboard.writeText(fileModal.data); toast('Copié ✓'); } catch { toast('Copie refusée : sélectionnez le texte'); } }}><Copy size={14} /> Copier</button>
+          </div>
+        </div>
+      )}
+
+      {confirmReset && (
+        <div className="modal">
+          <div className="sheet small">
+            <b>Recharger le carnet d'exemple ?</b>
+            <p className="help">Vos pages actuelles seront remplacées. Exportez-les en JSON avant si besoin.</p>
+            <div className="sync-act">
+              <button onClick={() => setConfirmReset(false)}>Annuler</button>
+              <button className="pri" onClick={() => { setDb(seed()); setConfirmReset(false); toast('Carnet d\'exemple rechargé'); }}>Remplacer</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toastMsg && <div className="toast" role="status">{toastMsg}</div>}
+    </div>
+  );
+}
