@@ -310,7 +310,7 @@ export function StickerLibrary({ ctx, compact, onPick, onPinMood, initialTab = '
   const importPng = async (e) => {
     const files = [...(e.target.files || [])]; e.target.value = '';
     const added = [];
-    for (const f of files) added.push({ id: uid(), src: await readImage(f, 600, 'image/png') });
+    for (const f of files) added.push({ id: uid(), src: await readImage(f, 600, 'image/webp') });
     setDb((x) => ({ ...x, custom: [...(x.custom || []), ...added] }));
     setTab('canva');
   };
@@ -352,10 +352,11 @@ export function StickerLibrary({ ctx, compact, onPick, onPinMood, initialTab = '
         {tab === 'canva' && (db.custom || []).map((c) => (
           <div key={c.id} className="lib-cell">
             <button className="lib-it img" onClick={() => onPick({ kind: 'image', src: c.src, w: 28 })}><img src={c.src} alt="Sticker importé" /></button>
-            <button className="pin" aria-label="Retirer de la bibliothèque" onClick={() => setDb((x) => ({ ...x, custom: x.custom.filter((y) => y.id !== c.id) }))}>✕</button>
+            <button className="pin" aria-label="Supprimer de la bibliothèque" onClick={() => { if (window.confirm('Supprimer ce sticker de votre bibliothèque ?\nCeux déjà collés sur les pages restent en place.')) setDb((x) => ({ ...x, custom: x.custom.filter((y) => y.id !== c.id) })); }}><Trash2 size={13} /></button>
           </div>
         ))}
         {tab === 'canva' && !(db.custom || []).length && <p className="hint">Exportez votre planche Canva en PNG, puis importez-la ici : chaque image devient un sticker réutilisable.</p>}
+        {tab === 'canva' && (db.custom || []).length > 0 && <p className="hint">{db.custom.length} sticker(s) enregistré(s) dans l'agenda. Touchez la corbeille pour en supprimer un.</p>}
       </div>
     </div>
   );

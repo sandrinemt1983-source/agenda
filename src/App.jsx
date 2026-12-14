@@ -6,6 +6,7 @@ import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, 
 import { ymd, uid } from './ics.js';
 import { seed } from './seed.js';
 import { merge } from './merge.js';
+import { idbGet, idbSet, persist } from './store.js';
 import { strokesToText } from './hw.js';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis } from './gsync.js';
 import { InkLayer } from './ink.jsx';
@@ -179,6 +180,16 @@ function useBox(ref, dep) {
 
 export default function App() {
   const [db, setDb] = useState(load);
+  // Au démarrage : reprend la copie IndexedDB si elle est plus récente (gros carnets, stickers importés)
+  const ready = useRef(false);
+  const [hydrated, setHydrated] = useState(() => !localStorage.getItem(KEY + '-idb-only'));
+  useEffect(() => {
+    persist();
+    const lt = +(localStorage.getItem(KEY + '-t') || 0);
+    idbGet(KEY).then((rec) => {
+      if (rec && rec.json && (rec.t > lt || !localStorage.getItem(KEY))) setDb(JSON.parse(rec.json));
+    }).catch(() => {}).finally(() => { ready.current = true; setHydrated(true); });
+  }, []);
   const [open, setOpen] = useState(false);
   const [view, setView] = useState('day');
   const [date, setDate] = useState(homeDate);
@@ -253,7 +264,14 @@ export default function App() {
   // Sauvegarde automatique
   useEffect(() => {
     const t = setTimeout(() => {
-      try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('Mémoire pleine : exportez le carnet en JSON et retirez quelques photos'); }
+      if (!ready.current) return;
+      const json = JSON.stringify(db), t = Date.now();
+      idbSet(KEY, { t, json }).then(() => {
+        try { localStorage.setItem(KEY, json); localStorage.setItem(KEY + '-t', String(t)); localStorage.removeItem(KEY + '-idb-only'); }
+        catch { try { localStorage.removeItem(KEY); localStorage.setItem(KEY + '-t', String(t)); localStorage.setItem(KEY + '-idb-only', '1'); } catch { /* */ } }
+      }).catch(() => {
+        try { localStorage.setItem(KEY, json); localStorage.setItem(KEY + '-t', String(t)); } catch { toast('Mémoire pleine : exportez le carnet en JSON et retirez quelques photos'); }
+      });
     }, 400);
     return () => clearTimeout(t);
   }, [db]);
@@ -434,6 +452,7 @@ export default function App() {
   };
 
   if (locked) return <div className="app" style={cssVars}><LockScreen title={s.title} onUnlock={() => setLocked(false)} /></div>;
+  if (!hydrated) return <div className="app" style={cssVars}><p style={{ font: '16px Inter,sans-serif', padding: 24, color: '#6b5a60' }}>Ouverture du carnet…</p></div>;
   if (!open) return <div className="app" style={cssVars}><Cover s={s} setS={setS} onOpen={() => setOpen(true)} /></div>;
 
   const colors = pen.tool === 'highlighter' ? HL_COLORS : PEN_COLORS;
