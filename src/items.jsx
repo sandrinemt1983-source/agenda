@@ -90,38 +90,71 @@ export function ItemBody({ it, onPatch, editable }) {
 // Calque d'éléments libres (stickers, avatars, formes, photos…)
 export function PlacedLayer({ items = [], interactive, selected, setSelected, onChange, onPin }) {
   const box = useRef(null);
-  const drag = useRef(null);
 
   const patch = (id, p) => onChange(items.map((i) => (i.id === id ? { ...i, ...p } : i)));
   const remove = (id) => { onChange(items.filter((i) => i.id !== id)); setSelected(null); };
   const toFront = (id) => { const it = items.find((i) => i.id === id); if (it && items[items.length - 1].id !== id) onChange([...items.filter((i) => i.id !== id), it]); };
 
+  // Gestes : 1 doigt = déplacer ; 2 doigts = pincer pour agrandir + tourner
+  const live = useRef(null); // { id, el, pts: Map, base, cur, moved }
+  const itemsRef = useRef(items); itemsRef.current = items;
+  const changeRef = useRef(onChange); changeRef.current = onChange;
+  const apply = (g) => { const c = g.cur; g.el.style.left = c.x + '%'; g.el.style.top = c.y + '%'; g.el.style.width = c.w + '%'; g.el.style.transform = `translate(-50%,-50%) rotate(${c.rot}deg)`; };
+  const rebase = (g) => {
+    const p = [...g.pts.values()];
+    g.base = { ...g.cur, p };
+    if (p.length >= 2) { g.base.d = Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y) || 1; g.base.a = Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x); g.base.mx = (p[0].x + p[1].x) / 2; g.base.my = (p[0].y + p[1].y) / 2; }
+  };
+  const end = () => {
+    const g = live.current; if (!g) return;
+    live.current = null;
+    window.removeEventListener('pointerdown', wDown, true); window.removeEventListener('pointermove', wMove, true);
+    window.removeEventListener('pointerup', wUp, true); window.removeEventListener('pointercancel', wUp, true);
+    if (g.moved) { const { x, y, w, rot } = g.cur; changeRef.current(itemsRef.current.map((i) => (i.id === g.id ? { ...i, x, y, w, rot } : i))); }
+  };
+  function wDown(e) {
+    const g = live.current; if (!g || g.pts.has(e.pointerId) || e.pointerType === 'mouse' || g.pts.size >= 2) return;
+    e.stopPropagation(); e.preventDefault();
+    g.pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); g.moved = true; rebase(g);
+  }
+  function wMove(e) {
+    const g = live.current; if (!g || !g.pts.has(e.pointerId)) return;
+    g.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const p = [...g.pts.values()], b = g.base;
+    if (p.length >= 2) {
+      e.preventDefault();
+      const d = Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y), a = Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x);
+      const mx = (p[0].x + p[1].x) / 2, my = (p[0].y + p[1].y) / 2;
+      g.cur = {
+        w: Math.max(6, Math.min(100, b.w * (d / b.d))),
+        rot: Math.round((b.rot + ((a - b.a) * 180) / Math.PI) * 10) / 10,
+        x: Math.max(0, Math.min(100, b.x + ((mx - b.mx) / g.bw) * 100)),
+        y: Math.max(0, Math.min(100, b.y + ((my - b.my) / g.bh) * 100)),
+      };
+      apply(g); return;
+    }
+    const dx = p[0].x - b.p[0].x, dy = p[0].y - b.p[0].y;
+    if (!g.moved && Math.hypot(dx, dy) < 7) return;
+    if (!g.moved) { g.moved = true; if (document.activeElement && g.el.contains(document.activeElement)) document.activeElement.blur(); }
+    e.preventDefault();
+    g.cur = { ...g.cur, x: Math.max(0, Math.min(100, b.x + (dx / g.bw) * 100)), y: Math.max(0, Math.min(100, b.y + (dy / g.bh) * 100)) };
+    apply(g);
+  }
+  function wUp(e) {
+    const g = live.current; if (!g || !g.pts.has(e.pointerId)) return;
+    g.pts.delete(e.pointerId);
+    if (g.pts.size === 0) end(); else rebase(g);
+  }
   const down = (e, it) => {
     if (!interactive) return;
     e.stopPropagation();
+    if (live.current) { wDown(e); return; }
     setSelected(it.id);
     const r = box.current.getBoundingClientRect();
-    drag.current = { id: it.id, sx: e.clientX, sy: e.clientY, x: it.x, y: it.y, w: r.width, h: r.height, moved: false, pid: e.pointerId, el: e.currentTarget };
-  };
-  const move = (e) => {
-    const d = drag.current; if (!d || d.pid !== e.pointerId) return;
-    const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
-    if (!d.moved && Math.hypot(dx, dy) < 7) return;
-    if (!d.moved) {
-      d.moved = true;
-      try { d.el.setPointerCapture(e.pointerId); } catch { /* */ }
-      if (document.activeElement && d.el.contains(document.activeElement)) document.activeElement.blur();
-    }
-    e.preventDefault();
-    const x = Math.max(0, Math.min(100, d.x + (dx / d.w) * 100));
-    const y = Math.max(0, Math.min(100, d.y + (dy / d.h) * 100));
-    const el = d.el; el.style.left = x + '%'; el.style.top = y + '%';
-    d.nx = x; d.ny = y;
-  };
-  const up = (e) => {
-    const d = drag.current; if (!d || d.pid !== e.pointerId) return;
-    drag.current = null;
-    if (d.moved && d.nx != null) patch(d.id, { x: d.nx, y: d.ny });
+    const g = { id: it.id, el: e.currentTarget, bw: r.width, bh: r.height, pts: new Map([[e.pointerId, { x: e.clientX, y: e.clientY }]]), moved: false, cur: { x: it.x, y: it.y, w: it.w, rot: it.rot || 0 } };
+    rebase(g); live.current = g;
+    window.addEventListener('pointerdown', wDown, true); window.addEventListener('pointermove', wMove, { capture: true, passive: false });
+    window.addEventListener('pointerup', wUp, true); window.addEventListener('pointercancel', wUp, true);
   };
 
   const sel = items.find((i) => i.id === selected);
@@ -130,7 +163,7 @@ export function PlacedLayer({ items = [], interactive, selected, setSelected, on
       {items.map((it) => (
         <div key={it.id} className={'item' + (it.id === selected && interactive ? ' sel' : '') + (interactive ? ' live' : '')}
           style={{ left: it.x + '%', top: it.y + '%', width: it.w + '%', transform: `translate(-50%,-50%) rotate(${it.rot || 0}deg)` }}
-          onPointerDown={(e) => down(e, it)} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+          onPointerDown={(e) => down(e, it)}>
           <ItemBody it={it} editable={interactive} onPatch={(p) => patch(it.id, p)} />
         </div>
       ))}

@@ -3,6 +3,15 @@ import { AVATAR_OPTIONS as O } from './data.js';
 
 // Avatar illustré en SVG, viewBox 100x100
 export function Avatar({ cfg, size = '100%' }) {
+  if (cfg && cfg.photo) {
+    return (
+      <svg viewBox="0 0 100 100" width={size} height={size} style={{ display: 'block' }}>
+        <circle cx="50" cy="50" r="49" fill={O.bg[cfg.bg] || O.bg[0]} />
+        <clipPath id="av-photo"><circle cx="50" cy="50" r="46" /></clipPath>
+        <image href={cfg.photo} x="4" y="4" width="92" height="92" clipPath="url(#av-photo)" preserveAspectRatio="xMidYMid slice" />
+      </svg>
+    );
+  }
   const skin = O.skin[cfg.skin] || O.skin[0];
   const hc = O.hairColor[cfg.hairColor] || O.hairColor[0];
   const hair = O.hair[cfg.hair];
@@ -18,6 +27,7 @@ export function Avatar({ cfg, size = '100%' }) {
     queue: <path d="M66 36 Q84 44 76 66 Q72 52 64 46 Z" fill={hc} />,
     'bouclé': <g fill={hc}>{[[30, 50], [70, 50], [28, 62], [72, 62], [33, 72], [67, 72]].map(([x, y], i) => <circle key={i} cx={x} cy={y} r="8" />)}</g>,
     'carré': <path d="M28 40 Q26 62 31 66 L69 66 Q74 62 72 40 Z" fill={hc} />,
+    'ondulé': <g fill={hc}><path d="M26 40 Q21 58 27 68 Q31 73 36 69 Q40 73 45 69 L56 69 Q60 73 65 69 Q70 73 74 67 Q80 56 74 40 Z" />{[[25, 56], [75, 56], [28, 66], [72, 66]].map(([x, y], i) => <circle key={i} cx={x} cy={y} r="5.5" />)}</g>,
   }[hair];
 
   const front = {
@@ -27,9 +37,12 @@ export function Avatar({ cfg, size = '100%' }) {
     'bouclé': <g fill={hc}>{[[36, 28], [46, 23], [56, 23], [65, 29], [31, 38], [69, 38]].map(([x, y], i) => <circle key={i} cx={x} cy={y} r="8" />)}</g>,
     queue: <path d="M31 42 Q30 21 50 21 Q70 21 69 42 Q60 29 46 31 Q38 33 31 42 Z" fill={hc} />,
     'carré': <path d="M30 46 Q29 21 50 21 Q71 21 70 46 L66 46 Q64 32 50 30 Q38 32 34 46 Z" fill={hc} />,
+    'ondulé': <g fill={hc}><path d="M29 52 Q24 22 48 19 Q72 18 71 46 Q68 32 60 28 Q55 37 42 39 Q34 42 29 52 Z" /><circle cx="32" cy="34" r="6" /><circle cx="68" cy="35" r="6" /></g>,
   }[hair];
 
-  const eyes = {
+  const ec = cfg.eyeColor ? O.eyeColor[cfg.eyeColor] : null;
+  const eye = (cx, r) => (ec ? <g key={cx}><circle cx={cx} cy="47" r={r + 0.9} fill="#fff" /><circle cx={cx} cy="47" r={r + 0.3} fill={ec} /><circle cx={cx} cy="47" r={r * 0.5} fill="#1d1614" /><circle cx={cx + 0.8} cy="46.2" r="0.5" fill="#fff" /><path d={`M${cx - 3.4} 45.6 Q${cx} 42.6 ${cx + 3.6} 45.4`} stroke="#1d1614" strokeWidth="1.1" fill="none" strokeLinecap="round" /></g> : null);
+  const eyes0 = {
     sourire: <g fill="#3b2b26"><circle cx="43" cy="47" r="2" /><circle cx="57" cy="47" r="2" /></g>,
     rire: <g stroke="#3b2b26" strokeWidth="1.8" fill="none" strokeLinecap="round"><path d="M40 48 Q43 44 46 48" /><path d="M54 48 Q57 44 60 48" /></g>,
     neutre: <g fill="#3b2b26"><circle cx="43" cy="47" r="1.8" /><circle cx="57" cy="47" r="1.8" /></g>,
@@ -37,6 +50,9 @@ export function Avatar({ cfg, size = '100%' }) {
     "clin d'œil": <g><circle cx="43" cy="47" r="2" fill="#3b2b26" /><path d="M54 47 Q57 45 60 47" stroke="#3b2b26" strokeWidth="1.8" fill="none" strokeLinecap="round" /></g>,
     'concentré': <g fill="#3b2b26"><rect x="40.5" y="46" width="5" height="2.2" rx="1" /><rect x="54.5" y="46" width="5" height="2.2" rx="1" /><path d="M39 42 L46 43.5 M61 42 L54 43.5" stroke="#3b2b26" strokeWidth="1.4" /></g>,
   }[expr];
+  const eyes = ec && (expr === 'sourire' || expr === 'neutre') ? <g>{eye(43, 2)}{eye(57, 2)}</g>
+    : ec && expr === "clin d'œil" ? <g>{eye(43, 2)}<path d="M54 47 Q57 45 60 47" stroke="#3b2b26" strokeWidth="1.8" fill="none" strokeLinecap="round" /></g>
+    : eyes0;
 
   const mouth = {
     sourire: <path d="M44 57 Q50 62 56 57" stroke="#a0474a" strokeWidth="1.8" fill="none" strokeLinecap="round" />,
@@ -58,9 +74,19 @@ export function Avatar({ cfg, size = '100%' }) {
     pro: <g><path d="M24 100 Q26 74 50 72 Q74 74 76 100 Z" fill={top} /><path d="M43 73 L50 86 L57 73 Z" fill="#fff" /><path d="M50 78 L48 82 L50 92 L52 82 Z" fill="#d98c95" /></g>,
     'détente': <g><path d="M24 100 Q26 74 50 72 Q74 74 76 100 Z" fill={top} /><path d="M40 74 Q50 82 60 74" stroke="#fff" strokeWidth="2" fill="none" opacity=".7" /></g>,
     sport: <g><path d="M24 100 Q26 74 50 72 Q74 74 76 100 Z" fill={top} /><path d="M34 80 L40 100 M66 80 L60 100" stroke="#fff" strokeWidth="2.5" /><rect x="31" y="21" width="38" height="4" rx="2" fill="#f28f8f" /></g>,
+    noir: <g><path d="M22 100 Q24 74 50 72 Q76 74 78 100 Z" fill="#1d1a1f" /><path d="M35 73 Q50 90 65 73 Z" fill={skin} /><path d="M33 76 L29 100" stroke="#000" strokeWidth="2" /></g>,
     'été': <g><path d="M24 100 Q26 74 50 72 Q74 74 76 100 Z" fill={top} />{[[38, 86], [52, 92], [62, 82], [44, 96]].map(([x, y], i) => <circle key={i} cx={x} cy={y} r="2.4" fill="#f3a6b8" />)}</g>,
   }[outfit];
 
+  const jw = O.jewel[cfg.jewel || 0];
+  const hoops = jw === 'créoles' || jw === 'créoles + croix';
+  const cross = jw === 'croix' || jw === 'créoles + croix';
+  const jewels = (
+    <g>
+      {hoops && <g fill="none" stroke="#cfd3da" strokeWidth="1.4"><circle cx="31" cy="59" r="4.8" /><circle cx="69" cy="59" r="4.8" /></g>}
+      {cross && <g><path d="M41 72 Q50 84 59 72" stroke="#cfd3da" strokeWidth=".7" fill="none" /><rect x="49.3" y="80" width="1.6" height="7" fill="#dfe2e8" /><rect x="47.6" y="81.8" width="5" height="1.5" fill="#dfe2e8" /></g>}
+    </g>
+  );
   const ex = {
     aucun: null,
     'café': <g><rect x="64" y="78" width="12" height="14" rx="2" fill="#fff" stroke="#c9a" /><path d="M76 82 Q81 85 76 88" stroke="#c9a" fill="none" strokeWidth="1.5" /><path d="M67 74 Q69 71 67 68 M72 74 Q74 71 72 68" stroke="#bbb" fill="none" /></g>,
@@ -82,7 +108,7 @@ export function Avatar({ cfg, size = '100%' }) {
         <circle cx="38" cy="55" r="3.5" fill="#f4a3a3" opacity=".5" />
         <circle cx="62" cy="55" r="3.5" fill="#f4a3a3" opacity=".5" />
         {front}
-        {eyes}{mouth}{gl}{ex}
+        {eyes}{mouth}{gl}{jewels}{ex}
       </g>
     </svg>
   );

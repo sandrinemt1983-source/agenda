@@ -352,3 +352,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 @keyframes spin { to { transform: rotate(360deg); } }
 .gbox { border: 1.5px dashed var(--accent); border-radius: 12px; padding: 10px; margin: 6px 0 10px; }
 .gbox input { width: 100%; font: 12px 'Inter'; padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(0,0,0,.15); margin: 4px 0; background: rgba(255,255,255,.8); }
+
+.crop-box { position: relative; overflow: hidden; margin: 8px auto; border-radius: 12px; background: #222; touch-action: none; cursor: grab; }
+.crop-box img { position: absolute; left: 0; top: 0; max-width: none; user-select: none; pointer-events: none; }
+.crop-ring { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 999px rgba(0,0,0,.55); border: 2px solid #fff; pointer-events: none; }
+.crop input[type=range] { width: 100%; }
+
+.item.live { touch-action: none; }
