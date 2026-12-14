@@ -357,9 +357,47 @@ export default function App() {
 
   // Balayage (mode tactile, page unique ou double)
   const sw = useRef(null);
-  const swDown = (e) => { if (mode !== 'touch' || e.target.closest('.item,.itemtools,input,textarea,select')) { sw.current = null; return; } sw.current = { x: e.clientX, y: e.clientY, t: Date.now() }; };
+  // Zoom des pages : 2 doigts sur une zone vide = zoom ; 1 doigt = déplacer (si zoomé) ; double-tap = taille normale
+  const [zoom, setZoom] = useState({ s: 1, x: 0, y: 0 });
+  const zoomRef = useRef(zoom); zoomRef.current = zoom;
+  const bookRef = useRef(null);
+  const zg = useRef({ pts: new Map(), base: null, tap: 0 });
+  useEffect(() => { setZoom({ s: 1, x: 0, y: 0 }); }, [view, date, idx, dual]);
+  const zRebase = () => {
+    const g = zg.current, p = [...g.pts.values()], z = zoomRef.current;
+    const r = bookRef.current.getBoundingClientRect();
+    g.base = { ...z, ox: r.left - z.x, oy: r.top - z.y, p };
+    if (p.length >= 2) { g.base.d = Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y) || 1; g.base.mx = (p[0].x + p[1].x) / 2; g.base.my = (p[0].y + p[1].y) / 2; }
+  };
+  const zDown = (e) => {
+    if (e.pointerType !== 'touch' || e.target.closest('.item,.itemtools')) return;
+    const g = zg.current; if (g.pts.size >= 2) return;
+    g.pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); zRebase();
+    if (g.pts.size === 2) sw.current = null;
+    if (g.pts.size === 1) {
+      const now = Date.now();
+      if (now - g.tap < 300 && zoomRef.current.s > 1) { setZoom({ s: 1, x: 0, y: 0 }); g.tap = 0; } else g.tap = now;
+    }
+  };
+  const zMove = (e) => {
+    const g = zg.current; if (!g.pts.has(e.pointerId) || !g.base) return;
+    g.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const p = [...g.pts.values()], b = g.base;
+    if (p.length >= 2 && b.d) {
+      const d = Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y), mx = (p[0].x + p[1].x) / 2, my = (p[0].y + p[1].y) / 2;
+      const s = Math.max(1, Math.min(4, b.s * (d / b.d)));
+      // le point sous les doigts reste sous les doigts
+      const ux = (b.mx - b.ox - b.x) / b.s, uy = (b.my - b.oy - b.y) / b.s;
+      setZoom(s === 1 ? { s: 1, x: 0, y: 0 } : { s, x: mx - b.ox - s * ux, y: my - b.oy - s * uy });
+    } else if (p.length === 1 && b.s > 1) {
+      setZoom({ s: b.s, x: b.x + (p[0].x - b.p[0].x), y: b.y + (p[0].y - b.p[0].y) });
+    }
+  };
+  const zUp = (e) => { const g = zg.current; if (!g.pts.delete(e.pointerId)) return; if (g.pts.size) zRebase(); else g.base = null; };
+  const swDown = (e) => { zDown(e); if (mode !== 'touch' || zoomRef.current.s > 1 || zg.current.pts.size > 1 || e.target.closest('.item,.itemtools,input,textarea,select')) { sw.current = null; return; } sw.current = { x: e.clientX, y: e.clientY, t: Date.now() }; };
   const swUp = (e) => {
-    const o = sw.current; sw.current = null; if (!o) return;
+    zUp(e);
+    const o = sw.current; sw.current = null; if (!o || zoomRef.current.s > 1) return;
     const dx = e.clientX - o.x, dy = e.clientY - o.y;
     if (Math.abs(dx) > 60 && Math.abs(dy) < Math.abs(dx) * 0.6 && Date.now() - o.t < 800) turn(dx < 0 ? 1 : -1);
   };
@@ -443,8 +481,8 @@ export default function App() {
         </div>
       )}
 
-      <main ref={area} className="desk" onPointerDown={swDown} onPointerUp={swUp}>
-        <div className="book" style={{ width: dual ? pageW * 2 + SPINE + SIDE_W : pageW + SIDE_W + 14 }}>
+      <main ref={area} className={'desk' + (zoom.s > 1 ? ' zoomed' : '')} onPointerDown={swDown} onPointerUp={swUp} onPointerMove={zMove} onPointerCancel={zUp}>
+        <div ref={bookRef} className="book" style={{ width: dual ? pageW * 2 + SPINE + SIDE_W : pageW + SIDE_W + 14, transform: zoom.s > 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : undefined, transformOrigin: '0 0' }}>
           <nav className="toptabs scroll" style={{ height: TAB_H }}>
             {TABS.map((t) => (
               <button key={t.id} className={view === t.id ? 'on' : ''} style={{ background: t.color }} onClick={() => go(t.id)}>{t.label}</button>
