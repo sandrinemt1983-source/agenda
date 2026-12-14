@@ -8,7 +8,13 @@ import { GOOGLE_CLIENT_ID } from './config.js';
 
 const SKEY = 'agenda-digital-google';
 const SCOPES = ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/drive.appdata'];
-const CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+// Facultatif : voir aussi les agendas partagés avec ce compte (ex. celui d'un 2e compte Gmail)
+const LIST_SCOPE = 'https://www.googleapis.com/auth/calendar.calendarlist.readonly';
+const SCOPE_V = 2;
+let canList = false;
+const CALS = 'https://www.googleapis.com/calendar/v3/calendars';
+const CAL = `${CALS}/primary/events`;
+const calUrl = (calId) => `${CALS}/${encodeURIComponent(calId || 'primary')}/events`;
 const DRV = 'https://www.googleapis.com/drive/v3/files';
 const UPL = 'https://www.googleapis.com/upload/drive/v3/files';
 const FILE = 'carnet.json';
@@ -41,17 +47,18 @@ function getToken() {
     const g = window.google.accounts.oauth2;
     const c = g.initTokenClient({
       client_id: clientId(),
-      scope: SCOPES.join(' '),
+      scope: [...SCOPES, LIST_SCOPE].join(' '),
       callback: (r) => {
         if (r.error) return rej(new Error('Google a refusé la connexion (' + r.error + ')'));
         if (!g.hasGrantedAllScopes(r, ...SCOPES)) return rej(new Error("Cochez bien l'accès à l'agenda ET au stockage de l'appli"));
+        canList = g.hasGrantedAllScopes(r, LIST_SCOPE);
         token = r.access_token; tokenExp = Date.now() + (r.expires_in || 3600) * 1000;
-        writeG({ connected: true });
+        writeG({ connected: true, scopeV: SCOPE_V });
         res(token);
       },
       error_callback: (e) => rej(new Error(e?.type === 'popup_closed' ? 'Connexion annulée' : 'Fenêtre Google bloquée : autorisez les pop-ups pour ce site')),
     });
-    c.requestAccessToken({ prompt: readG().connected ? '' : 'consent' });
+    c.requestAccessToken({ prompt: readG().connected && readG().scopeV === SCOPE_V ? '' : 'consent' });
   }));
 }
 
@@ -76,11 +83,12 @@ const json = (method, body) => ({ method, headers: { 'Content-Type': 'applicatio
 
 // ---------- Rendez-vous ----------
 const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-function fromG(g) {
+function fromG(g, cal) {
   const allDay = !!g.start.date;
   const s = allDay ? parseYmd(g.start.date) : new Date(g.start.dateTime);
   const e = allDay ? parseYmd(g.end.date) : new Date(g.end.dateTime);
-  return { id: 'g-' + g.id, gid: g.id, title: g.summary || 'Sans titre', start: s.toISOString(), end: e.toISOString(), allDay, location: g.location || '', desc: g.description || '', source: 'google' };
+  const other = cal && !cal.primary;
+  return { id: other ? `g-${cal.id}-${g.id}` : 'g-' + g.id, gid: g.id, ...(other ? { calId: cal.id, cal: cal.summaryOverride || cal.summary || '' } : {}), title: g.summary || 'Sans titre', start: s.toISOString(), end: e.toISOString(), allDay, location: g.location || '', desc: g.description || '', source: 'google' };
 }
 function toG(e) {
   const s = new Date(e.start); let en = new Date(e.end || +s + 36e5);
@@ -102,15 +110,31 @@ async function syncCalendar(db, onStep, skipPush) {
     const g = await api(CAL, json('POST', toG(pending[i])));
     events = events.map((e) => (e.id === pending[i].id ? fromG(g) : e));
   }
-  for (const gid of db.gDel || []) await api(`${CAL}/${encodeURIComponent(gid)}`, { method: 'DELETE' }, true);
-  onStep('Lecture de Google Agenda…');
-  const pulled = []; let page = '';
-  do {
-    const q = new URLSearchParams({ timeMin: winStart.toISOString(), timeMax: winEnd.toISOString(), singleEvents: 'true', maxResults: '2500', ...(page ? { pageToken: page } : {}) });
-    const r = await api(`${CAL}?${q}`);
-    (r.items || []).filter((g) => g.status !== 'cancelled' && g.start).forEach((g) => pulled.push(fromG(g)));
-    page = r.nextPageToken || '';
-  } while (page);
+  for (const d of db.gDel || []) {
+    const [calId, gid] = d.includes('|') ? d.split('|') : ['primary', d];
+    await api(`${calUrl(calId)}/${encodeURIComponent(gid)}`, { method: 'DELETE' }, true);
+  }
+  // Agendas à lire : le principal + ceux partagés avec ce compte et cochés dans Google Agenda
+  let cals = [{ id: 'primary', primary: true }];
+  if (canList) {
+    try {
+      const l = await api('https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader&maxResults=250');
+      const extra = (l.items || []).filter((c) => !c.primary && c.selected && !c.hidden && !/#holiday@|#contacts@|#weeknum@/.test(c.id));
+      cals = [...cals, ...extra];
+    } catch { /* on garde l'agenda principal */ }
+  }
+  const pulled = [];
+  for (const cal of cals) {
+    onStep(`Lecture de Google Agenda${cal.primary ? '' : ' : ' + (cal.summaryOverride || cal.summary)}…`);
+    let page = '';
+    do {
+      const q = new URLSearchParams({ timeMin: winStart.toISOString(), timeMax: winEnd.toISOString(), singleEvents: 'true', maxResults: '2500', ...(page ? { pageToken: page } : {}) });
+      const r = await api(`${calUrl(cal.id)}?${q}`, {}, !cal.primary);
+      if (!r) break;
+      (r.items || []).filter((g) => g.status !== 'cancelled' && g.start).forEach((g) => pulled.push(fromG(g, cal)));
+      page = r.nextPageToken || '';
+    } while (page);
+  }
   // Google fait foi pour les rendez-vous liés (modifiés ou supprimés là-bas)
   events = [...events.filter((e) => !e.gid || !inWin(e)), ...pulled];
   return { ...db, events, gDel: [] };

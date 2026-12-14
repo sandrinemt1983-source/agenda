@@ -446,10 +446,10 @@ export function SyncLeft({ ctx }) {
         {upcoming.map((e) => (
           <div key={e.id} className="evi">
             <div className="d"><b>{new Date(e.start).getDate()}</b><span>{MONTHS_LONG[new Date(e.start).getMonth()].slice(0, 4)}</span></div>
-            <div className="t"><b>{e.title}</b><span>{e.allDay ? 'Toute la journée' : `${fmtTime(e.start)} – ${fmtTime(e.end)}`}{e.location ? ` · ${e.location}` : ''}{e.source === 'ics' ? ' · importé' : e.source === 'google' ? ' · Google' : ''}</span></div>
+            <div className="t"><b>{e.title}</b><span>{e.allDay ? 'Toute la journée' : `${fmtTime(e.start)} – ${fmtTime(e.end)}`}{e.location ? ` · ${e.location}` : ''}{e.source === 'ics' ? ' · importé' : e.source === 'google' ? ` · ${e.cal || 'Google'}` : ''}</span></div>
             <a className="ib" href={googleLink(e)} target="_blank" rel="noopener noreferrer" title="Ajouter à Google Agenda" aria-label="Ajouter à Google Agenda"><CalendarPlus size={15} /></a>
             <button className="ib" title="Fichier .ics (iPhone)" aria-label="Fichier .ics pour iPhone" onClick={() => saveFile(`${e.title.replace(/[^\w\- ]+/g, '').trim() || 'evenement'}.ics`, buildICS([e]))}><Download size={15} /></button>
-            <button className="ib" aria-label="Supprimer" onClick={() => setDb((x) => ({ ...x, events: x.events.filter((y) => y.id !== e.id), gDel: e.gid ? [...(x.gDel || []), e.gid] : x.gDel }))}><Trash2 size={15} /></button>
+            <button className="ib" aria-label="Supprimer" onClick={() => setDb((x) => ({ ...x, events: x.events.filter((y) => y.id !== e.id), gDel: e.gid ? [...(x.gDel || []), e.calId ? `${e.calId}|${e.gid}` : e.gid] : x.gDel }))}><Trash2 size={15} /></button>
           </div>
         ))}
       </div>
