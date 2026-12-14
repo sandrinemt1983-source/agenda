@@ -330,6 +330,20 @@ export default function App() {
     setDb((x) => ({ ...x, ink: { ...x.ink, [key]: [...(x.ink[key] || []), st] } }));
     history.current.push(key); lastPage.current = key;
     pendingInk.current.push({ key, st });
+    if (st.tool === 'eraser') {
+      // la gomme efface aussi les textes convertis qu'elle touche
+      const hit = (db.placed[key] || []).filter((it) => {
+        if (it.kind !== 'text') return false;
+        const lines = (it.text.match(/\n/g) || []).length + 1;
+        const hw = it.w / 2 + 1, hh = (((lines * 1.2 * (it.fs || 8)) / 100) * (it.w / 100) * pageW) / pageH * 50 + 1;
+        return st.points.some(([px, py]) => Math.abs(px * 100 - it.x) < hw && Math.abs(py * 100 - it.y) < hh);
+      });
+      if (hit.length) {
+        const ids = new Set(hit.map((i) => i.id));
+        setPlaced(key, (cur) => cur.filter((i) => !ids.has(i.id)));
+        history.current.push({ erased: hit, key });
+      }
+    }
   };
   // Écriture manuscrite -> texte : convertit ce qui a été écrit depuis la dernière conversion
   const pendingInk = useRef([]);
@@ -345,15 +359,26 @@ export default function App() {
       setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).filter((st) => !used.has(st)) } }));
       pendingInk.current = pendingInk.current.filter((p) => !used.has(p.st));
       history.current = history.current.slice(0, Math.max(0, history.current.length - used.size));
-      const w = Math.max(18, Math.min(100, (r.x1 - r.x0) * 115 + 6));
+      // Le texte commence exactement là où l'écriture commençait, sans sortir de la page
+      const left = Math.max(0.5, r.x0 * 100 - 0.5);
+      const w = Math.max(12, Math.min(99.5 - left, (r.x1 - r.x0) * 100 + 3));
       const fs = Math.max(3, Math.min(30, ((r.lineH * pageH * 0.72) / ((w / 100) * pageW)) * 100));
-      const item = { id: uid(), kind: 'text', text: r.text, x: Math.min(96, Math.max(4, ((r.x0 + r.x1) / 2) * 100)), y: ((r.y0 + r.y1) / 2) * 100, w, rot: 0, fs, color: r.used[0].color };
+      const item = { id: uid(), kind: 'text', text: r.text, x: left + w / 2, y: ((r.y0 + r.y1) / 2) * 100, w, rot: 0, fs, color: r.used[0].color };
       setPlaced(key, (cur) => [...cur, item]);
+      history.current.push({ hw: true, key, strokes: r.used, itemId: item.id });
       toast('Converti en texte ✓ (en mode Tactile, touchez-le pour corriger)');
     } catch (e) { toast(e.message || 'Conversion impossible'); }
     setHwBusy(false);
   };
   const undo = () => {
+    const last = history.current[history.current.length - 1];
+    if (last && last.hw) { // annule la conversion : l'écriture revient, le texte disparaît
+      history.current.pop();
+      setDb((x) => ({ ...x, ink: { ...x.ink, [last.key]: [...(x.ink[last.key] || []), ...last.strokes] }, placed: { ...x.placed, [last.key]: (x.placed[last.key] || []).filter((i) => i.id !== last.itemId) } }));
+      last.strokes.forEach((st) => pendingInk.current.push({ key: last.key, st }));
+      return;
+    }
+    if (last && last.erased) { history.current.pop(); setPlaced(last.key, (cur) => [...cur, ...last.erased]); return; }
     const key = history.current.pop() || targetPage();
     setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).slice(0, -1) } }));
   };
