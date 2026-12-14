@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
-  BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2, Cloud, RefreshCw,
+  BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2, Cloud, RefreshCw, Type,
 } from 'lucide-react';
 import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, homeDate, clampRange, holidayEvents } from './data.js';
 import { ymd, uid } from './ics.js';
 import { seed } from './seed.js';
 import { merge } from './merge.js';
+import { strokesToText } from './hw.js';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis } from './gsync.js';
 import { InkLayer } from './ink.jsx';
 import { PlacedLayer } from './items.jsx';
@@ -310,6 +311,29 @@ export default function App() {
   const commitStroke = (key, st) => {
     setDb((x) => ({ ...x, ink: { ...x.ink, [key]: [...(x.ink[key] || []), st] } }));
     history.current.push(key); lastPage.current = key;
+    pendingInk.current.push({ key, st });
+  };
+  // Écriture manuscrite -> texte : convertit ce qui a été écrit depuis la dernière conversion
+  const pendingInk = useRef([]);
+  const [hwBusy, setHwBusy] = useState(false);
+  const toText = async () => {
+    if (hwBusy) return;
+    const key = targetPage();
+    const mine = pendingInk.current.filter((p) => p.key === key).map((p) => p.st);
+    setHwBusy(true);
+    try {
+      const r = await strokesToText(mine, pageW, pageH);
+      const used = new Set(r.used);
+      setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).filter((st) => !used.has(st)) } }));
+      pendingInk.current = pendingInk.current.filter((p) => !used.has(p.st));
+      history.current = history.current.slice(0, Math.max(0, history.current.length - used.size));
+      const w = Math.max(18, Math.min(100, (r.x1 - r.x0) * 115 + 6));
+      const fs = Math.max(3, Math.min(30, ((r.lineH * pageH * 0.72) / ((w / 100) * pageW)) * 100));
+      const item = { id: uid(), kind: 'text', text: r.text, x: Math.min(96, Math.max(4, ((r.x0 + r.x1) / 2) * 100)), y: ((r.y0 + r.y1) / 2) * 100, w, rot: 0, fs, color: r.used[0].color };
+      setPlaced(key, (cur) => [...cur, item]);
+      toast('Converti en texte ✓ (en mode Tactile, touchez-le pour corriger)');
+    } catch (e) { toast(e.message || 'Conversion impossible'); }
+    setHwBusy(false);
   };
   const undo = () => {
     const key = history.current.pop() || targetPage();
@@ -399,6 +423,7 @@ export default function App() {
             )}
             <input className="size" type="range" min="1" max={pen.tool === 'highlighter' || pen.tool === 'eraser' ? 40 : 12} step="0.5" value={pen.size} onChange={(e) => setPen((p) => ({ ...p, size: +e.target.value }))} aria-label="Épaisseur" />
             <button className="tb" onClick={undo} title="Annuler"><Undo2 size={17} /></button>
+            <button className="tb" onClick={toText} disabled={hwBusy} title="Convertir mon écriture en texte">{hwBusy ? <RefreshCw size={17} className="spin" /> : <Type size={17} />}<span>Texte</span></button>
             <button className="tb" onClick={clearInk} title="Effacer l'encre des pages visibles"><Trash size={17} /></button>
             <button className={'tb' + (allowFinger ? ' on' : '')} onClick={() => setAllowFinger((v) => !v)} title={allowFinger ? 'Le doigt dessine aussi' : 'Stylet uniquement (le doigt est ignoré)'}><Fingerprint size={17} /><span>{allowFinger ? 'Doigt' : 'Stylet seul'}</span></button>
           </>

@@ -360,3 +360,5 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 .item.live { touch-action: none; }
 .crop-eyes { position: absolute; left: 20%; right: 20%; top: 40%; border-top: 2px dashed rgba(255,255,255,.8); pointer-events: none; }
+.text-it { display: block; width: 100%; background: transparent; border: 0; resize: none; line-height: 1.2; overflow: hidden; padding: 0; text-align: left; }
+.item.sel .text-it { outline: 1px dashed var(--accent); }

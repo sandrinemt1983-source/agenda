@@ -81,6 +81,7 @@ export function ItemBody({ it, onPatch, editable }) {
     case 'image': return <img className="img-st" src={it.src} alt="Sticker" draggable={false} />;
     case 'polaroid': return <Polaroid it={it} onPatch={onPatch} editable={editable} />;
     case 'goal': return <Goal it={it} onPatch={onPatch} editable={editable} />;
+    case 'text': return <textarea className="hw text-it" style={{ fontSize: `${it.fs || 8}cqw`, color: it.color }} rows={(it.text.match(/\n/g) || []).length + 1} value={it.text} readOnly={!editable} onChange={(e) => onPatch({ text: e.target.value })} />;
     case 'note': return <textarea className="hw note-it" style={{ background: it.fill }} value={it.text} readOnly={!editable} onChange={(e) => onPatch({ text: e.target.value })} />;
     case 'shape': return <ShapeItem it={it} editable={editable} onText={(text) => onPatch({ text })} />;
     default: return null;
