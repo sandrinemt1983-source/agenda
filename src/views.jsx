@@ -6,7 +6,7 @@ import {
 import { WEATHER, DAYS_LONG, DAYS_SHORT, MONTHS_LONG, ALL_CATS, AVATAR_PRESETS, AVATAR_OPTIONS, MY_LOOK, PHOTO_KEYS, PHOTO_FILTERS, SHAPE_FILLS, SHAPE_KINDS } from './data.js';
 import { ymd, parseYmd, uid, parseICS, buildICS, googleLink, pad } from './ics.js';
 import { BY_ID, MoodSticker, Badge } from './items.jsx';
-import { readG, writeG, clientId, googleAvailable, disconnect } from './gsync.js';
+import { readG, writeG, clientId, googleAvailable, disconnect, extras, addAccount, removeAccount } from './gsync.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
 import { Avatar } from './avatar.jsx';
 
@@ -471,7 +471,8 @@ const canShareFiles = () => { try { return !!(navigator.canShare && navigator.ca
 export function SyncLeft({ ctx }) {
   const { db, setDb, saveFile, toast } = ctx;
   const file = useRef(null);
-  const [f, setF] = useState({ title: '', date: ymd(ctx.date), start: '09:00', end: '10:00', allDay: false, location: '' });
+  const [f, setF] = useState({ title: '', date: ymd(ctx.date), start: '09:00', end: '10:00', allDay: false, location: '', acct: '' });
+  const accts = googleAvailable() && readG().connected ? extras() : [];
   const upcoming = [...db.events].filter((e) => new Date(e.end || e.start) >= new Date(Date.now() - 864e5)).sort((a, b) => new Date(a.start) - new Date(b.start)).slice(0, 40);
   const onIcs = async (e) => {
     const fl = e.target.files?.[0]; e.target.value = '';
@@ -486,7 +487,7 @@ export function SyncLeft({ ctx }) {
     const [sh, sm] = f.start.split(':').map(Number), [eh, em] = f.end.split(':').map(Number);
     const s = f.allDay ? new Date(y, m - 1, d) : new Date(y, m - 1, d, sh, sm);
     const en = f.allDay ? new Date(y, m - 1, d + 1) : new Date(y, m - 1, d, eh, em);
-    setDb((x) => ({ ...x, events: [...x.events, { id: uid(), title: f.title.trim(), start: s.toISOString(), end: (en > s ? en : new Date(+s + 36e5)).toISOString(), allDay: f.allDay, location: f.location, desc: '', source: 'carnet' }] }));
+    setDb((x) => ({ ...x, events: [...x.events, { id: uid(), title: f.title.trim(), start: s.toISOString(), end: (en > s ? en : new Date(+s + 36e5)).toISOString(), allDay: f.allDay, location: f.location, desc: '', source: 'carnet', ...(f.acct ? { acct: f.acct } : {}) }] }));
     setF({ ...f, title: '', location: '' });
     toast('Événement ajouté');
   };
@@ -504,6 +505,12 @@ export function SyncLeft({ ctx }) {
         <input className="hw" placeholder="Nouvel événement" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
         <input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} aria-label="Date" />
         {!f.allDay && <><input type="time" value={f.start} onChange={(e) => setF({ ...f, start: e.target.value })} aria-label="Début" /><input type="time" value={f.end} onChange={(e) => setF({ ...f, end: e.target.value })} aria-label="Fin" /></>}
+        {accts.length > 0 && (
+          <select value={f.acct} onChange={(e) => setF({ ...f, acct: e.target.value })} aria-label="Compte Google">
+            <option value="">{readG().mainEmail || 'Compte principal'}</option>
+            {accts.map((em) => <option key={em} value={em}>{em}</option>)}
+          </select>
+        )}
         <label className="ck"><input type="checkbox" checked={f.allDay} onChange={(e) => setF({ ...f, allDay: e.target.checked })} /> Journée</label>
         <button className="pri" onClick={add}><Plus size={14} /> Ajouter</button>
       </div>
@@ -514,7 +521,7 @@ export function SyncLeft({ ctx }) {
             <div className="t"><b>{e.title}</b><span>{e.allDay ? 'Toute la journée' : `${fmtTime(e.start)} – ${fmtTime(e.end)}`}{e.location ? ` · ${e.location}` : ''}{e.source === 'ics' ? ' · importé' : e.source === 'google' ? ` · ${e.cal || 'Google'}` : ''}</span></div>
             <a className="ib" href={googleLink(e)} target="_blank" rel="noopener noreferrer" title="Ajouter à Google Agenda" aria-label="Ajouter à Google Agenda"><CalendarPlus size={15} /></a>
             <button className="ib" title="Fichier .ics (iPhone)" aria-label="Fichier .ics pour iPhone" onClick={() => saveFile(`${e.title.replace(/[^\w\- ]+/g, '').trim() || 'evenement'}.ics`, buildICS([e]))}><Download size={15} /></button>
-            <button className="ib" aria-label="Supprimer" onClick={() => setDb((x) => ({ ...x, events: x.events.filter((y) => y.id !== e.id), gDel: e.gid ? [...(x.gDel || []), e.calId ? `${e.calId}|${e.gid}` : e.gid] : x.gDel }))}><Trash2 size={15} /></button>
+            <button className="ib" aria-label="Supprimer" onClick={() => setDb((x) => ({ ...x, events: x.events.filter((y) => y.id !== e.id), gDel: e.gid ? [...(x.gDel || []), e.acct ? `acct:${e.acct}|${e.gid}` : e.calId ? `${e.calId}|${e.gid}` : e.gid] : x.gDel }))}><Trash2 size={15} /></button>
           </div>
         ))}
       </div>
@@ -579,6 +586,15 @@ function GoogleBox({ ctx }) {
         </button>
         {g.connected && <button onClick={() => { disconnect(); force((n) => n + 1); toast('Déconnecté de Google'); }}>Se déconnecter</button>}
       </div>
+      {g.connected && (
+        <div className="accts">
+          {g.mainEmail && <p className="help">Compte principal : <b>{g.mainEmail}</b></p>}
+          {extras().map((em) => (
+            <p key={em} className="help">Autre compte : <b>{em}</b> <button className="ghost" onClick={() => { if (window.confirm(`Retirer ${em} ? Ses rendez-vous restent dans Google Agenda.`)) { removeAccount(em); ctx.setDb((x) => ({ ...x, events: x.events.filter((e) => e.acct !== em || !e.gid) })); force((n) => n + 1); } }}>Retirer</button></p>
+          ))}
+          <button disabled={gs.busy} onClick={async () => { try { const em = await addAccount(); toast(`${em} ajouté ✓`); force((n) => n + 1); gSync(); } catch (e) { toast(e.message); } }}><Plus size={14} /> Ajouter un autre compte Google</button>
+        </div>
+      )}
       <p className="help">{gs.busy ? gs.step : last ? `Dernière synchro : ${last}` : 'Pas encore synchronisé sur cet appareil.'}</p>
     </div>
   );

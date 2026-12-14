@@ -100,7 +100,7 @@ function toG(e) {
 const winStart = FIRST, winEnd = new Date(LAST.getFullYear() + 1, 0, 1);
 const inWin = (e) => new Date(e.end || e.start) >= winStart && new Date(e.start) < winEnd;
 // Rendez-vous créés dans le carnet et pas encore envoyés à Google
-export const toPush = (db) => db.events.filter((e) => !e.gid && e.source === 'carnet' && !e.noPush && !String(e.id).startsWith('ferie-'));
+export const toPush = (db) => db.events.filter((e) => !e.gid && !e.acct && e.source === 'carnet' && !e.noPush && !String(e.id).startsWith('ferie-'));
 
 async function syncCalendar(db, onStep, skipPush) {
   let events = [...db.events];
@@ -110,7 +110,8 @@ async function syncCalendar(db, onStep, skipPush) {
     const g = await api(CAL, json('POST', toG(pending[i])));
     events = events.map((e) => (e.id === pending[i].id ? fromG(g) : e));
   }
-  for (const d of db.gDel || []) {
+  if (!readG().mainEmail) { try { const me = await api(`${CALS}/primary`); if (me?.id) writeG({ mainEmail: me.id }); } catch { /* */ } }
+  for (const d of (db.gDel || []).filter((x) => !x.startsWith('acct:'))) {
     const [calId, gid] = d.includes('|') ? d.split('|') : ['primary', d];
     await api(`${calUrl(calId)}/${encodeURIComponent(gid)}`, { method: 'DELETE' }, true);
   }
@@ -119,7 +120,7 @@ async function syncCalendar(db, onStep, skipPush) {
   if (canList) {
     try {
       const l = await api('https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader&maxResults=250');
-      const extra = (l.items || []).filter((c) => !c.primary && c.selected && !c.hidden && !/#holiday@|#contacts@|#weeknum@/.test(c.id));
+      const extra = (l.items || []).filter((c) => !c.primary && c.selected && !c.hidden && !/#holiday@|#contacts@|#weeknum@/.test(c.id) && !extras().includes(c.id));
       cals = [...cals, ...extra];
     } catch { /* on garde l'agenda principal */ }
   }
@@ -136,8 +137,8 @@ async function syncCalendar(db, onStep, skipPush) {
     } while (page);
   }
   // Google fait foi pour les rendez-vous liés (modifiés ou supprimés là-bas)
-  events = [...events.filter((e) => !e.gid || !inWin(e)), ...pulled];
-  return { ...db, events, gDel: [] };
+  events = [...events.filter((e) => !e.gid || e.acct || !inWin(e)), ...pulled];
+  return { ...db, events, gDel: (db.gDel || []).filter((x) => x.startsWith('acct:')) };
 }
 
 // ---------- Carnet complet (Drive, dossier privé de l'appli) ----------
@@ -200,8 +201,90 @@ export async function syncAll(db, { onStep = () => {}, ask, confirmPush }) {
     if (!skipPush) writeG({ pushAsked: true });
   }
   cur = await syncCalendar(cur, onStep, skipPush);
+  for (const email of extras()) if (hasXToken(email)) cur = await syncExtra(cur, email, onStep);
+  return saveNotebook(cur, remote?.id, onStep);
+}
+
+async function saveNotebook(cur, fileId, onStep) {
   onStep('Enregistrement du carnet sur Google…');
-  const saved = await uploadFile(remote?.id, JSON.stringify(cur));
-  writeG({ remoteTime: saved.modifiedTime, localHash: hashDb(cur), lastSync: Date.now() });
+  const saved = await uploadFile(fileId || readG().fileId, JSON.stringify(cur));
+  writeG({ remoteTime: saved.modifiedTime, fileId: saved.id, localHash: hashDb(cur), lastSync: Date.now() });
   return cur;
+}
+
+// ---------- Autres comptes Google (ex. 2e adresse Gmail) : leur agenda principal ----------
+const xTok = {}; // email -> { t, exp }
+export const extras = () => readG().extras || [];
+export const hasXToken = (email) => !!xTok[email] && Date.now() < xTok[email].exp - 60e3;
+export const missingExtras = () => extras().filter((e) => !hasXToken(e));
+function xGetToken(email, select) {
+  if (email && hasXToken(email)) return Promise.resolve(xTok[email].t);
+  return loadGis().then(() => new Promise((res, rej) => {
+    const g = window.google.accounts.oauth2;
+    const c = g.initTokenClient({
+      client_id: clientId(), scope: SCOPES[0], ...(email ? { hint: email } : {}),
+      callback: (r) => {
+        if (r.error) return rej(new Error('Google a refusé la connexion (' + r.error + ')'));
+        if (!g.hasGrantedAllScopes(r, SCOPES[0])) return rej(new Error("Cochez bien l'accès à l'agenda"));
+        const tk = { t: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 };
+        if (email) xTok[email] = tk;
+        res(email ? tk.t : tk);
+      },
+      error_callback: (e) => rej(new Error(e?.type === 'popup_closed' ? 'Connexion annulée' : 'Fenêtre Google bloquée : autorisez les pop-ups pour ce site')),
+    });
+    c.requestAccessToken({ prompt: select ? 'select_account consent' : '' });
+  }));
+}
+async function xapi(email, url, opt = {}, okMissing = false) {
+  const t = await xGetToken(email);
+  const r = await fetch(url, { ...opt, headers: { Authorization: 'Bearer ' + t, ...(opt.headers || {}) } });
+  if (r.status === 401) { delete xTok[email]; throw new Error(`Session Google expirée pour ${email}`); }
+  if (okMissing && (r.status === 404 || r.status === 410)) return null;
+  if (!r.ok) throw new Error(`Google a refusé la demande (${r.status}) pour ${email}`);
+  return r.status === 204 ? null : r.json();
+}
+// Ouvre le choix de compte Google ; renvoie l'adresse ajoutée
+export async function addAccount() {
+  const tk = await xGetToken(null, true);
+  const r = await fetch(`${CALS}/primary`, { headers: { Authorization: 'Bearer ' + tk.t } });
+  if (!r.ok) throw new Error(`Google a refusé la demande (${r.status})`);
+  const email = (await r.json()).id;
+  if (email === readG().mainEmail) throw new Error("C'est déjà votre compte principal : choisissez l'autre adresse");
+  xTok[email] = tk;
+  writeG({ extras: [...new Set([...extras(), email])] });
+  return email;
+}
+export function removeAccount(email) {
+  if (xTok[email] && window.google?.accounts?.oauth2) window.google.accounts.oauth2.revoke(xTok[email].t, () => {});
+  delete xTok[email];
+  writeG({ extras: extras().filter((e) => e !== email) });
+}
+const fromX = (g, email) => ({ ...fromG(g), id: `g-${email}-${g.id}`, acct: email, cal: email });
+async function syncExtra(db, email, onStep) {
+  const url = `${CALS}/primary/events`;
+  let events = [...db.events];
+  const pending = events.filter((e) => !e.gid && e.acct === email && e.source === 'carnet');
+  for (let i = 0; i < pending.length; i++) {
+    onStep(`Envoi vers ${email} (${i + 1}/${pending.length})…`);
+    const g = await xapi(email, url, json('POST', toG(pending[i])));
+    events = events.map((e) => (e.id === pending[i].id ? fromX(g, email) : e));
+  }
+  const pre = `acct:${email}|`;
+  for (const d of (db.gDel || []).filter((x) => x.startsWith(pre))) await xapi(email, `${url}/${encodeURIComponent(d.slice(pre.length))}`, { method: 'DELETE' }, true);
+  onStep(`Lecture de l'agenda ${email}…`);
+  const pulled = []; let page = '';
+  do {
+    const q = new URLSearchParams({ timeMin: winStart.toISOString(), timeMax: winEnd.toISOString(), singleEvents: 'true', maxResults: '2500', ...(page ? { pageToken: page } : {}) });
+    const r = await xapi(email, `${url}?${q}`);
+    (r.items || []).filter((g) => g.status !== 'cancelled' && g.start).forEach((g) => pulled.push(fromX(g, email)));
+    page = r.nextPageToken || '';
+  } while (page);
+  events = [...events.filter((e) => !(e.acct === email && e.gid) || !inWin(e)), ...pulled];
+  return { ...db, events, gDel: (db.gDel || []).filter((x) => !x.startsWith(pre)) };
+}
+// Synchro d'un compte supplémentaire après un toucher (la fenêtre Google a besoin d'un geste)
+export async function syncOneExtra(db, email, onStep = () => {}) {
+  await xGetToken(email);
+  const cur = await syncExtra(db, email, onStep);
+  return saveNotebook(cur, null, onStep);
 }

@@ -8,7 +8,7 @@ import { seed } from './seed.js';
 import { merge } from './merge.js';
 import { idbGet, idbSet, persist } from './store.js';
 import { strokesToText } from './hw.js';
-import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis } from './gsync.js';
+import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
 import { InkLayer } from './ink.jsx';
 import { PlacedLayer } from './items.jsx';
 import { LockScreen, LockSettings, readLock } from './lock.jsx';
@@ -249,7 +249,18 @@ export default function App() {
       });
       // garde les modifications faites pendant la synchro (rare) : on ne remplace que si rien n'a bougé
       setDb((x) => (x === before ? out : { ...merge(out, x), events: out.events }));
-      if (!silent) toast('Synchronisé avec Google ✓');
+      dbRef.current = out;
+      if (!silent) {
+        // comptes supplémentaires dont la connexion a expiré : un toucher par compte
+        for (const email of missingExtras()) {
+          const go = await askUser({ kind: 'extra', email });
+          if (!go) continue;
+          const b2 = dbRef.current;
+          const o2 = await syncOneExtra(b2, email, (step) => setGs((g) => ({ ...g, step })));
+          setDb((x) => (x === b2 ? o2 : { ...merge(o2, x), events: o2.events })); dbRef.current = o2;
+        }
+        toast('Synchronisé avec Google ✓');
+      }
     } catch (e) { if (!silent) toast(e.message || 'Synchro impossible'); }
     setGs({ busy: false, step: '', q: null });
   };
@@ -647,7 +658,14 @@ export default function App() {
       {gs.q && (
         <div className="modal">
           <div className="sheet small">
-            {gs.q.kind === 'push' ? (<>
+            {gs.q.kind === 'extra' ? (<>
+              <b>Synchroniser aussi {gs.q.email} ?</b>
+              <p className="help">Google demande un toucher pour chaque compte supplémentaire (environ une fois par heure).</p>
+              <div className="sync-act">
+                <button onClick={() => answer(false)}>Plus tard</button>
+                <button className="pri" onClick={() => answer(true)}>Synchroniser ce compte</button>
+              </div>
+            </>) : gs.q.kind === 'push' ? (<>
               <b>Envoyer {gs.q.n} rendez-vous du carnet vers Google Agenda ?</b>
               <p className="help">Ce sont les rendez-vous créés dans ce carnet (y compris ceux de l'exemple). Les suivants seront envoyés automatiquement à chaque synchro.</p>
               <div className="sync-act">
