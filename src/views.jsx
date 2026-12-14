@@ -612,6 +612,7 @@ export function SyncRight({ ctx }) {
       <div className="lbl">Mode d'emploi</div>
       <SyncHelp />
       <button className="ghost" onClick={resetDemo}><RefreshCw size={14} /> Recharger le carnet d'exemple</button>
+      <p className="help" style={{ opacity: 0.6 }}>Version de l'appli : {typeof __BUILD__ !== 'undefined' ? __BUILD__ : 'dev'}</p>
     </div>
   );
 }

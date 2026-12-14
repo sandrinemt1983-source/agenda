@@ -437,7 +437,22 @@ export default function App() {
     }
   };
   const zUp = (e) => { const g = zg.current; if (!g.pts.delete(e.pointerId)) return; if (g.pts.size) zRebase(); else g.base = null; };
-  const swDown = (e) => { zDown(e); if ((mode !== 'touch' && !(mode === 'pen' && !allowFinger && e.pointerType === 'touch')) || zoomRef.current.s > 1 || zg.current.pts.size > 1 || e.target.closest('.item,.itemtools,select') || (e.target === document.activeElement && /INPUT|TEXTAREA/.test(e.target.tagName))) { sw.current = null; return; } sw.current = { x: e.clientX, y: e.clientY, t: Date.now() }; };
+  // Balayage au doigt : événements tactiles (toujours reçus, même si le navigateur fait défiler un élément)
+  const ts = useRef(null);
+  const tStart = (e) => {
+    ts.current = null;
+    if (e.touches.length !== 1 || zoomRef.current.s > 1 || (mode === 'pen' && allowFinger)) return;
+    const tg = e.target;
+    if (tg.closest('.item,.itemtools,select,.crop-box') || (tg === document.activeElement && /INPUT|TEXTAREA/.test(tg.tagName))) return;
+    const t = e.touches[0]; ts.current = { x: t.clientX, y: t.clientY, t: Date.now() };
+  };
+  const tMove = (e) => { if (e.touches.length > 1) ts.current = null; };
+  const tEnd = (e) => {
+    const o = ts.current; ts.current = null; if (!o || e.touches.length || zoomRef.current.s > 1) return;
+    const t = e.changedTouches[0], dx = t.clientX - o.x, dy = t.clientY - o.y;
+    if (Math.abs(dx) > 50 && Math.abs(dy) < Math.abs(dx) * 0.7 && Date.now() - o.t < 900) turn(dx < 0 ? 1 : -1);
+  };
+  const swDown = (e) => { zDown(e); if (e.pointerType === 'touch' || mode !== 'touch' || zoomRef.current.s > 1 || zg.current.pts.size > 1 || e.target.closest('.item,.itemtools,select') || (e.target === document.activeElement && /INPUT|TEXTAREA/.test(e.target.tagName))) { sw.current = null; return; } sw.current = { x: e.clientX, y: e.clientY, t: Date.now() }; };
   const swUp = (e) => {
     zUp(e);
     const o = sw.current; sw.current = null; if (!o || zoomRef.current.s > 1) return;
@@ -525,7 +540,7 @@ export default function App() {
         </div>
       )}
 
-      <main ref={area} className={'desk' + (zoom.s > 1 ? ' zoomed' : '')} onPointerDown={swDown} onPointerUp={swUp} onPointerMove={zMove} onPointerCancel={zUp}>
+      <main ref={area} className={'desk' + (zoom.s > 1 ? ' zoomed' : '')} onPointerDown={swDown} onPointerUp={swUp} onPointerMove={zMove} onPointerCancel={zUp} onTouchStart={tStart} onTouchMove={tMove} onTouchEnd={tEnd}>
         <div ref={bookRef} className="book" style={{ width: dual ? pageW * 2 + SPINE + SIDE_W : pageW + SIDE_W + 14, transform: zoom.s > 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : undefined, transformOrigin: '0 0' }}>
           <nav className="toptabs scroll" style={{ height: TAB_H }}>
             {TABS.map((t) => (
