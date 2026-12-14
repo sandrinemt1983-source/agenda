@@ -437,7 +437,7 @@ export default function App() {
     }
   };
   const zUp = (e) => { const g = zg.current; if (!g.pts.delete(e.pointerId)) return; if (g.pts.size) zRebase(); else g.base = null; };
-  const swDown = (e) => { zDown(e); if (mode !== 'touch' || zoomRef.current.s > 1 || zg.current.pts.size > 1 || e.target.closest('.item,.itemtools,input,textarea,select')) { sw.current = null; return; } sw.current = { x: e.clientX, y: e.clientY, t: Date.now() }; };
+  const swDown = (e) => { zDown(e); if ((mode !== 'touch' && !(mode === 'pen' && !allowFinger && e.pointerType === 'touch')) || zoomRef.current.s > 1 || zg.current.pts.size > 1 || e.target.closest('.item,.itemtools,select') || (e.target === document.activeElement && /INPUT|TEXTAREA/.test(e.target.tagName))) { sw.current = null; return; } sw.current = { x: e.clientX, y: e.clientY, t: Date.now() }; };
   const swUp = (e) => {
     zUp(e);
     const o = sw.current; sw.current = null; if (!o || zoomRef.current.s > 1) return;

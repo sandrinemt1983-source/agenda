@@ -39,7 +39,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 @media (max-width: 700px) { .tb span, .seg button span { display: none; } .tb { padding: 0 8px; } }
 
 /* ---------- Bureau, livre, onglets ---------- */
-.desk { flex: 1; min-height: 0; display: grid; place-items: center; padding: 4px 6px 8px; touch-action: pan-x pan-y; overflow: hidden; }
+.desk { flex: 1; min-height: 0; display: grid; place-items: center; padding: 4px 6px 8px; touch-action: pan-y; overflow: hidden; }
 .book { display: flex; flex-direction: column; }
 .toptabs { display: flex; align-items: flex-end; gap: 4px; padding: 0 44px 0 18px; }
 .toptabs button { @apply rounded-t-xl px-3 text-xs font-bold; height: 28px; flex: none; color: #4a3b3f; box-shadow: inset 0 -6px 8px -6px rgba(0,0,0,.18); transition: height .15s; white-space: nowrap; }
@@ -363,3 +363,5 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .text-it { display: block; width: 100%; background: transparent; border: 0; resize: none; line-height: 1.2; overflow: hidden; padding: 0; text-align: left; }
 .item.sel .text-it { outline: 1px dashed var(--accent); }
 .desk.zoomed, .desk.zoomed * { touch-action: none; }
+.desk input, .desk textarea, .desk .scroll { touch-action: pan-y; }
+.desk.zoomed input, .desk.zoomed textarea, .desk.zoomed .scroll { touch-action: none; }
