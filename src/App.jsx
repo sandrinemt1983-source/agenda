@@ -444,6 +444,10 @@ export default function App() {
     if (e.touches.length !== 1 || zoomRef.current.s > 1 || (mode === 'pen' && allowFinger)) return;
     const tg = e.target;
     if (tg.closest('.item,.itemtools,select,.crop-box') || (tg === document.activeElement && /INPUT|TEXTAREA/.test(tg.tagName))) return;
+    // dans une zone qui défile à l'horizontale (rangée de catégories…), le doigt fait défiler, pas tourner la page
+    for (let el = tg; el && el !== e.currentTarget; el = el.parentElement) {
+      if (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return;
+    }
     const t = e.touches[0]; ts.current = { x: t.clientX, y: t.clientY, t: Date.now() };
   };
   const tMove = (e) => { if (e.touches.length > 1) ts.current = null; };

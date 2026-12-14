@@ -363,5 +363,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .text-it { display: block; width: 100%; background: transparent; border: 0; resize: none; line-height: 1.2; overflow: hidden; padding: 0; text-align: left; }
 .item.sel .text-it { outline: 1px dashed var(--accent); }
 .desk.zoomed, .desk.zoomed * { touch-action: none; }
-.desk input, .desk textarea, .desk .scroll { touch-action: pan-y; }
+.desk input, .desk textarea { touch-action: pan-y; }
+.desk .scroll, .desk .lib-tabs { touch-action: pan-x pan-y; }
 .desk.zoomed input, .desk.zoomed textarea, .desk.zoomed .scroll { touch-action: none; }
