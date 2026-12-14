@@ -1,0 +1,183 @@
+// Synchro Google : rendez-vous <-> Google Agenda (agenda principal)
+// et carnet complet <-> espace privé de l'appli dans Google Drive (appDataFolder).
+// Aucune donnée ne passe par un serveur tiers : le navigateur parle directement à Google.
+import { ymd, parseYmd } from './ics.js';
+import { FIRST, LAST } from './data.js';
+import { merge } from './merge.js';
+import { GOOGLE_CLIENT_ID } from './config.js';
+
+const SKEY = 'agenda-digital-google';
+const SCOPES = ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/drive.appdata'];
+const CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+const DRV = 'https://www.googleapis.com/drive/v3/files';
+const UPL = 'https://www.googleapis.com/upload/drive/v3/files';
+const FILE = 'carnet.json';
+
+export const readG = () => { try { return JSON.parse(localStorage.getItem(SKEY) || '{}'); } catch { return {}; } };
+export const writeG = (p) => localStorage.setItem(SKEY, JSON.stringify({ ...readG(), ...p }));
+export const clientId = () => (GOOGLE_CLIENT_ID || readG().clientId || '').trim();
+// Seulement sur le vrai site (l'adresse doit être déclarée chez Google)
+export const googleAvailable = () => !window.claude && location.protocol === 'https:' && !location.hostname.endsWith('claude.ai');
+
+let token = null, tokenExp = 0, loader = null;
+export const hasToken = () => !!token && Date.now() < tokenExp - 60e3;
+
+export function loadGis() {
+  if (window.google?.accounts?.oauth2) return Promise.resolve();
+  loader = loader || new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+    s.onload = () => res();
+    s.onerror = () => { loader = null; rej(new Error('Google injoignable : vérifiez la connexion internet')); };
+    document.head.appendChild(s);
+  });
+  return loader;
+}
+
+function getToken() {
+  if (hasToken()) return Promise.resolve(token);
+  if (!clientId()) return Promise.reject(new Error("Ajoutez d'abord l'identifiant client Google"));
+  return loadGis().then(() => new Promise((res, rej) => {
+    const g = window.google.accounts.oauth2;
+    const c = g.initTokenClient({
+      client_id: clientId(),
+      scope: SCOPES.join(' '),
+      callback: (r) => {
+        if (r.error) return rej(new Error('Google a refusé la connexion (' + r.error + ')'));
+        if (!g.hasGrantedAllScopes(r, ...SCOPES)) return rej(new Error("Cochez bien l'accès à l'agenda ET au stockage de l'appli"));
+        token = r.access_token; tokenExp = Date.now() + (r.expires_in || 3600) * 1000;
+        writeG({ connected: true });
+        res(token);
+      },
+      error_callback: (e) => rej(new Error(e?.type === 'popup_closed' ? 'Connexion annulée' : 'Fenêtre Google bloquée : autorisez les pop-ups pour ce site')),
+    });
+    c.requestAccessToken({ prompt: readG().connected ? '' : 'consent' });
+  }));
+}
+
+export function disconnect() {
+  if (token && window.google?.accounts?.oauth2) window.google.accounts.oauth2.revoke(token, () => {});
+  token = null; tokenExp = 0;
+  const { clientId: id } = readG();
+  localStorage.removeItem(SKEY);
+  if (id) writeG({ clientId: id });
+}
+
+async function api(url, opt = {}, okMissing = false) {
+  const t = await getToken();
+  const r = await fetch(url, { ...opt, headers: { Authorization: 'Bearer ' + t, ...(opt.headers || {}) } });
+  if (r.status === 401) { token = null; throw new Error('Session Google expirée : touchez à nouveau Synchroniser'); }
+  if (okMissing && (r.status === 404 || r.status === 410)) return null;
+  if (!r.ok) throw new Error(`Google a refusé la demande (${r.status})`);
+  if (r.status === 204) return null;
+  return (r.headers.get('content-type') || '').includes('json') ? r.json() : r.text();
+}
+const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify(body) });
+
+// ---------- Rendez-vous ----------
+const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+function fromG(g) {
+  const allDay = !!g.start.date;
+  const s = allDay ? parseYmd(g.start.date) : new Date(g.start.dateTime);
+  const e = allDay ? parseYmd(g.end.date) : new Date(g.end.dateTime);
+  return { id: 'g-' + g.id, gid: g.id, title: g.summary || 'Sans titre', start: s.toISOString(), end: e.toISOString(), allDay, location: g.location || '', desc: g.description || '', source: 'google' };
+}
+function toG(e) {
+  const s = new Date(e.start); let en = new Date(e.end || +s + 36e5);
+  const base = { summary: e.title, location: e.location || '', description: e.desc || '' };
+  if (e.allDay) { if (en <= s) en = new Date(+s + 864e5); return { ...base, start: { date: ymd(s) }, end: { date: ymd(en) } }; }
+  if (en <= s) en = new Date(+s + 36e5);
+  return { ...base, start: { dateTime: s.toISOString(), timeZone: tz() }, end: { dateTime: en.toISOString(), timeZone: tz() } };
+}
+const winStart = FIRST, winEnd = new Date(LAST.getFullYear() + 1, 0, 1);
+const inWin = (e) => new Date(e.end || e.start) >= winStart && new Date(e.start) < winEnd;
+// Rendez-vous créés dans le carnet et pas encore envoyés à Google
+export const toPush = (db) => db.events.filter((e) => !e.gid && e.source === 'carnet' && !e.noPush && !String(e.id).startsWith('ferie-'));
+
+async function syncCalendar(db, onStep, skipPush) {
+  let events = [...db.events];
+  const pending = skipPush ? [] : toPush(db);
+  for (let i = 0; i < pending.length; i++) {
+    onStep(`Envoi des rendez-vous vers Google (${i + 1}/${pending.length})…`);
+    const g = await api(CAL, json('POST', toG(pending[i])));
+    events = events.map((e) => (e.id === pending[i].id ? fromG(g) : e));
+  }
+  for (const gid of db.gDel || []) await api(`${CAL}/${encodeURIComponent(gid)}`, { method: 'DELETE' }, true);
+  onStep('Lecture de Google Agenda…');
+  const pulled = []; let page = '';
+  do {
+    const q = new URLSearchParams({ timeMin: winStart.toISOString(), timeMax: winEnd.toISOString(), singleEvents: 'true', maxResults: '2500', ...(page ? { pageToken: page } : {}) });
+    const r = await api(`${CAL}?${q}`);
+    (r.items || []).filter((g) => g.status !== 'cancelled' && g.start).forEach((g) => pulled.push(fromG(g)));
+    page = r.nextPageToken || '';
+  } while (page);
+  // Google fait foi pour les rendez-vous liés (modifiés ou supprimés là-bas)
+  events = [...events.filter((e) => !e.gid || !inWin(e)), ...pulled];
+  return { ...db, events, gDel: [] };
+}
+
+// ---------- Carnet complet (Drive, dossier privé de l'appli) ----------
+export function hashDb(db) {
+  const s = JSON.stringify(db); let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36) + ':' + s.length;
+}
+async function findFile() {
+  const q = new URLSearchParams({ spaces: 'appDataFolder', q: `name='${FILE}' and trashed=false`, fields: 'files(id,modifiedTime)', orderBy: 'modifiedTime desc' });
+  const r = await api(`${DRV}?${q}`);
+  return (r.files || [])[0] || null;
+}
+async function uploadFile(id, text) {
+  const t = await getToken();
+  const meta = id ? {} : { name: FILE, parents: ['appDataFolder'] };
+  // Envoi « reprenable » : accepte les gros carnets (photos, encre)
+  const r = await fetch(`${id ? `${UPL}/${id}` : UPL}?uploadType=resumable&fields=id,modifiedTime`, {
+    method: id ? 'PATCH' : 'POST',
+    headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': 'application/json' },
+    body: JSON.stringify(meta),
+  });
+  const loc = r.ok && r.headers.get('Location');
+  if (loc) {
+    const u = await fetch(loc, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: text });
+    if (!u.ok) throw new Error(`Envoi du carnet refusé (${u.status})`);
+    return u.json();
+  }
+  // Repli : envoi en une fois
+  const b = 'agenda' + Math.random().toString(36).slice(2);
+  const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${text}\r\n--${b}--`;
+  return api(`${id ? `${UPL}/${id}` : UPL}?uploadType=multipart&fields=id,modifiedTime`, { method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': `multipart/related; boundary=${b}` }, body });
+}
+
+// ---------- Synchro complète ----------
+// ask(question) -> 'merge' | 'remote' | 'local'
+export async function syncAll(db, { onStep = () => {}, ask, confirmPush }) {
+  const st = readG();
+  onStep('Connexion à Google…');
+  await getToken();
+  onStep('Lecture du carnet enregistré sur Google…');
+  const remote = await findFile();
+  let cur = db;
+  if (remote && remote.modifiedTime !== st.remoteTime) {
+    const remoteDb = await api(`${DRV}/${remote.id}?alt=media`);
+    const localChanged = hashDb(db) !== st.localHash;
+    if (remoteDb && remoteDb.settings && remoteDb.days) {
+      const choice = localChanged ? await ask(!st.remoteTime) : 'remote';
+      if (choice === 'remote') cur = remoteDb;
+      else if (choice === 'merge') cur = { ...merge(db, remoteDb), gDel: [...new Set([...(db.gDel || []), ...(remoteDb.gDel || [])])] };
+      if (choice === null) throw new Error('Synchronisation annulée');
+    }
+  }
+  const pending = toPush(cur);
+  let skipPush = false;
+  if (pending.length && !st.pushAsked) {
+    const ok = await confirmPush(pending.length);
+    if (ok === undefined) skipPush = true; // synchro discrète : on demandera plus tard
+    else if (!ok) cur = { ...cur, events: cur.events.map((e) => (pending.some((p) => p.id === e.id) ? { ...e, noPush: true } : e)) };
+    if (!skipPush) writeG({ pushAsked: true });
+  }
+  cur = await syncCalendar(cur, onStep, skipPush);
+  onStep('Enregistrement du carnet sur Google…');
+  const saved = await uploadFile(remote?.id, JSON.stringify(cur));
+  writeG({ remoteTime: saved.modifiedTime, localHash: hashDb(cur), lastSync: Date.now() });
+  return cur;
+}

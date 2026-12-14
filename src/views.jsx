@@ -1,11 +1,13 @@
 import React, { useState, useRef } from 'react';
 import {
   ChevronLeft, ChevronRight, Plus, X, Check, Droplet, Upload, Download, CalendarPlus, Copy, Trash2,
-  Image as ImageIcon, Target, StickyNote, Sparkles, Shapes as ShapesIcon, Smile, RefreshCw, FileJson, Shuffle, Share2, Tablet, Smartphone, Monitor,
+  Image as ImageIcon, Target, StickyNote, Sparkles, Shapes as ShapesIcon, Smile, RefreshCw, FileJson, Shuffle, Share2, Tablet, Smartphone, Monitor, Cloud,
 } from 'lucide-react';
 import { WEATHER, DAYS_LONG, DAYS_SHORT, MONTHS_LONG, ALL_CATS, AVATAR_PRESETS, AVATAR_OPTIONS, SHAPE_FILLS, SHAPE_KINDS } from './data.js';
 import { ymd, parseYmd, uid, parseICS, buildICS, googleLink, pad } from './ics.js';
 import { BY_ID, MoodSticker, Badge } from './items.jsx';
+import { readG, writeG, clientId, googleAvailable, disconnect } from './gsync.js';
+import { GOOGLE_CLIENT_ID } from './config.js';
 import { Avatar } from './avatar.jsx';
 
 const fmtTime = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}h${pad(d.getMinutes())}`; };
@@ -426,6 +428,7 @@ export function SyncLeft({ ctx }) {
   return (
     <div className="pg-in sync">
       <Head title="Synchro Agenda" sub="Google Agenda · Tablette Android · iPhone · Ordinateur (.ics)" />
+      <GoogleBox ctx={ctx} />
       <div className="sync-act">
         <button onClick={() => file.current.click()}><Upload size={14} /> Importer un .ics</button>
         <button className="pri" onClick={() => saveFile('mon-agenda.ics', buildICS(db.events))}><Download size={14} /> Exporter tout en .ics</button>
@@ -443,10 +446,10 @@ export function SyncLeft({ ctx }) {
         {upcoming.map((e) => (
           <div key={e.id} className="evi">
             <div className="d"><b>{new Date(e.start).getDate()}</b><span>{MONTHS_LONG[new Date(e.start).getMonth()].slice(0, 4)}</span></div>
-            <div className="t"><b>{e.title}</b><span>{e.allDay ? 'Toute la journée' : `${fmtTime(e.start)} – ${fmtTime(e.end)}`}{e.location ? ` · ${e.location}` : ''}{e.source === 'ics' ? ' · importé' : ''}</span></div>
+            <div className="t"><b>{e.title}</b><span>{e.allDay ? 'Toute la journée' : `${fmtTime(e.start)} – ${fmtTime(e.end)}`}{e.location ? ` · ${e.location}` : ''}{e.source === 'ics' ? ' · importé' : e.source === 'google' ? ' · Google' : ''}</span></div>
             <a className="ib" href={googleLink(e)} target="_blank" rel="noopener noreferrer" title="Ajouter à Google Agenda" aria-label="Ajouter à Google Agenda"><CalendarPlus size={15} /></a>
             <button className="ib" title="Fichier .ics (iPhone)" aria-label="Fichier .ics pour iPhone" onClick={() => saveFile(`${e.title.replace(/[^\w\- ]+/g, '').trim() || 'evenement'}.ics`, buildICS([e]))}><Download size={15} /></button>
-            <button className="ib" aria-label="Supprimer" onClick={() => setDb((x) => ({ ...x, events: x.events.filter((y) => y.id !== e.id) }))}><Trash2 size={15} /></button>
+            <button className="ib" aria-label="Supprimer" onClick={() => setDb((x) => ({ ...x, events: x.events.filter((y) => y.id !== e.id), gDel: e.gid ? [...(x.gDel || []), e.gid] : x.gDel }))}><Trash2 size={15} /></button>
           </div>
         ))}
       </div>
@@ -486,6 +489,32 @@ function SyncHelp() {
       <ol className="help steps">
         {HELP[dev].map(([t, d]) => <li key={t}><b>{t} :</b> {d}</li>)}
       </ol>
+    </div>
+  );
+}
+
+function GoogleBox({ ctx }) {
+  const { gs, gSync, toast } = ctx;
+  const [id, setId] = useState(clientId());
+  const [, force] = useState(0);
+  if (!googleAvailable()) return <p className="help">La synchro Google fonctionne sur le site installé (adresse github.io), pas dans cet aperçu.</p>;
+  const g = readG();
+  const last = g.lastSync ? new Date(g.lastSync).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : null;
+  return (
+    <div className="gbox">
+      <p className="help">Un seul bouton synchronise vos rendez-vous avec <b>Google Agenda</b> et tout le carnet (notes, encre, stickers) entre la tablette et l'iPhone, via votre compte Google.</p>
+      {!GOOGLE_CLIENT_ID && (
+        <label className="help">Identifiant client Google (réglage unique)
+          <input value={id} placeholder="xxxx.apps.googleusercontent.com" onChange={(e) => setId(e.target.value)} onBlur={() => { writeG({ clientId: id.trim() }); force((n) => n + 1); }} />
+        </label>
+      )}
+      <div className="sync-act">
+        <button className="pri" disabled={gs.busy || !id.trim()} onClick={() => { writeG({ clientId: id.trim() }); gSync(); }}>
+          {gs.busy ? <RefreshCw size={14} className="spin" /> : <Cloud size={14} />} {g.connected ? 'Synchroniser maintenant' : 'Se connecter à Google et synchroniser'}
+        </button>
+        {g.connected && <button onClick={() => { disconnect(); force((n) => n + 1); toast('Déconnecté de Google'); }}>Se déconnecter</button>}
+      </div>
+      <p className="help">{gs.busy ? gs.step : last ? `Dernière synchro : ${last}` : 'Pas encore synchronisé sur cet appareil.'}</p>
     </div>
   );
 }

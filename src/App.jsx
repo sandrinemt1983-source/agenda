@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
-  BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2,
+  BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2, Cloud, RefreshCw,
 } from 'lucide-react';
 import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, homeDate, clampRange, holidayEvents } from './data.js';
 import { ymd, uid } from './ics.js';
 import { seed } from './seed.js';
+import { merge } from './merge.js';
+import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis } from './gsync.js';
 import { InkLayer } from './ink.jsx';
 import { PlacedLayer } from './items.jsx';
 import { LockScreen, LockSettings, readLock } from './lock.jsx';
@@ -16,23 +18,6 @@ import {
 const KEY = 'agenda-digital-2026-2027';
 const OLD_KEYS = ['agenda-digital-v1', 'agenda-digital-2027']; // versions 2026 puis 2027
 
-// Fusionne les carnets des versions précédentes (notes 2026 + notes 2027)
-function merge(a, b) {
-  const byId = (x, y) => { const m = new Map(); [...x, ...y].forEach((e) => m.set(e.id, e)); return [...m.values()]; };
-  const habits = byId(a.habits || [], []).map((h) => ({ ...h }));
-  for (const h of b.habits || []) {
-    const same = habits.find((x) => x.id === h.id || x.name === h.name);
-    if (same) same.checks = { ...same.checks, ...h.checks }; else habits.push(h);
-  }
-  return {
-    ...a,
-    settings: { ...a.settings, ...b.settings },
-    days: { ...a.days, ...b.days }, weekNotes: { ...a.weekNotes, ...b.weekNotes }, monthNotes: { ...a.monthNotes, ...b.monthNotes },
-    placed: { ...a.placed, ...b.placed }, ink: { ...a.ink, ...b.ink },
-    events: byId(a.events || [], b.events || []), custom: byId(a.custom || [], b.custom || []), habits,
-    avatar: b.avatar || a.avatar,
-  };
-}
 const load = () => {
   try {
     const s = localStorage.getItem(KEY); if (s) return JSON.parse(s);
@@ -106,6 +91,7 @@ function Spiral({ n, vertical = true }) {
 
 function Cover({ s, setS, onOpen }) {
   const [opening, setOpening] = useState(false);
+  const [picking, setPicking] = useState(false);
   const st = useRef(null);
   const open = () => { if (opening) return; setOpening(true); setTimeout(onOpen, 650); };
   return (
@@ -121,13 +107,17 @@ function Cover({ s, setS, onOpen }) {
         </div>
         <div className="cv-hint">Touchez ou glissez vers la gauche pour ouvrir</div>
       </div>
-      <div className="cover-pick">
-        {Object.entries(COVERS).map(([id, c]) => (
-          <button key={id} className={s.cover === id ? 'on' : ''} onClick={() => setS({ cover: id })}>
-            <span className="mini"><CoverArt id={id} /></span>{c.name}
-          </button>
-        ))}
-      </div>
+      {picking ? (
+        <div className="cover-pick">
+          {Object.entries(COVERS).map(([id, c]) => (
+            <button key={id} className={s.cover === id ? 'on' : ''} onClick={() => { setS({ cover: id }); setPicking(false); }}>
+              <span className="mini"><CoverArt id={id} /></span>{c.name}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <button className="cover-change" onClick={() => setPicking(true)}><Palette size={14} /> Changer la couverture</button>
+      )}
     </div>
   );
 }
@@ -203,6 +193,8 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState('');
   const [fileModal, setFileModal] = useState(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [gs, setGs] = useState({ busy: false, step: '', q: null }); // synchro Google
+  const dbRef = useRef(null);
   const [full, setFull] = useState(null); // null | 'native' | 'immersif'
   useEffect(() => {
     const f = () => { if (!(document.fullscreenElement || document.webkitFullscreenElement)) setFull((v) => (v === 'native' ? null : v)); };
@@ -228,6 +220,32 @@ export default function App() {
   const area = useRef(null);
   const box = useBox(area, open);
 
+  dbRef.current = db;
+  const gOn = googleAvailable() && !!clientId() && !!readG().connected;
+  useEffect(() => { if (googleAvailable() && clientId()) loadGis().catch(() => {}); }, []);
+  const askUser = (q) => new Promise((resolve) => setGs((g) => ({ ...g, q: { ...q, resolve } })));
+  const answer = (v) => { gs.q?.resolve(v); setGs((g) => ({ ...g, q: null })); };
+  const gSync = async (silent = false) => {
+    if (gs.busy) return;
+    setGs({ busy: true, step: 'Connexion à Google…', q: null });
+    try {
+      const before = dbRef.current;
+      const out = await syncAll(before, {
+        onStep: (step) => setGs((g) => ({ ...g, step })),
+        ask: (first) => (silent ? Promise.resolve('merge') : askUser({ kind: 'conflict', first })),
+        confirmPush: (n) => (silent ? Promise.resolve(undefined) : askUser({ kind: 'push', n })),
+      });
+      // garde les modifications faites pendant la synchro (rare) : on ne remplace que si rien n'a bougé
+      setDb((x) => (x === before ? out : { ...merge(out, x), events: out.events }));
+      if (!silent) toast('Synchronisé avec Google ✓');
+    } catch (e) { if (!silent) toast(e.message || 'Synchro impossible'); }
+    setGs({ busy: false, step: '', q: null });
+  };
+  // Quand l'appli passe en arrière-plan, on envoie les changements (sans fenêtre Google)
+  useEffect(() => {
+    const v = () => { if (document.visibilityState === 'hidden' && gOn && hasToken()) gSync(true); };
+    document.addEventListener('visibilitychange', v); return () => document.removeEventListener('visibilitychange', v);
+  });
   const toast = useCallback((m) => { setToastMsg(m); clearTimeout(toast.t); toast.t = setTimeout(() => setToastMsg(''), 2400); }, []);
   const saveFile = useSaveFile(setFileModal, toast);
 
@@ -305,6 +323,7 @@ export default function App() {
     db, setDb, date, setDay, setPlaced, addItem, go, nav: step, readImage, saveFile, toast, dual,
     openDrawer: (tab, pin) => setDrawer({ tab, pin }),
     resetDemo: () => setConfirmReset(true),
+    gs, gSync, gOn,
   };
 
   const PAGES = {
@@ -386,6 +405,7 @@ export default function App() {
         )}
         <span className="grow" />
         <button className="tb" onClick={() => go(view === 'sync' || view === 'vision' || view === 'shapes' || view === 'stickers' ? 'day' : view, homeDate())} title="Aujourd'hui"><CalendarHeart size={17} /><span>Aujourd'hui</span></button>
+        {gOn && <button className="tb" onClick={() => gSync()} disabled={gs.busy} title="Synchroniser avec Google">{gs.busy ? <RefreshCw size={17} className="spin" /> : <Cloud size={17} />}<span>Synchro</span></button>}
         <button className="tb" onClick={() => setDrawer({ tab: 'energie', pin: false })} title="Stickers"><Sticker size={17} /><span>Stickers</span></button>
         <button className="tb" onClick={() => setSettings(true)} title="Personnaliser"><Palette size={17} /><span>Style</span></button>
         <button className="tb" onClick={toggleFull} title={full ? 'Quitter le plein écran' : 'Plein écran'}>{full ? <Minimize2 size={17} /> : <Maximize2 size={17} />}<span>{full ? 'Réduire' : 'Plein écran'}</span></button>
@@ -494,6 +514,30 @@ export default function App() {
               <button onClick={() => setConfirmReset(false)}>Annuler</button>
               <button className="pri" onClick={() => { setDb(seed()); setConfirmReset(false); toast('Carnet d\'exemple rechargé'); }}>Remplacer</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {gs.q && (
+        <div className="modal">
+          <div className="sheet small">
+            {gs.q.kind === 'push' ? (<>
+              <b>Envoyer {gs.q.n} rendez-vous du carnet vers Google Agenda ?</b>
+              <p className="help">Ce sont les rendez-vous créés dans ce carnet (y compris ceux de l'exemple). Les suivants seront envoyés automatiquement à chaque synchro.</p>
+              <div className="sync-act">
+                <button onClick={() => answer(false)}>Non, seulement les nouveaux</button>
+                <button className="pri" onClick={() => answer(true)}>Oui, tout envoyer</button>
+              </div>
+            </>) : (<>
+              <b>{gs.q.first ? 'Un carnet est déjà enregistré sur Google' : 'Le carnet a changé ici et sur un autre appareil'}</b>
+              <p className="help">{gs.q.first ? 'Il vient sans doute de votre autre appareil. Que voulez-vous faire avec le carnet de cet appareil ?' : 'Que voulez-vous garder ?'}</p>
+              <div className="sync-act col">
+                <button className="pri" onClick={() => answer('merge')}>Fusionner les deux (rien n'est perdu)</button>
+                <button onClick={() => answer('remote')}>Prendre la version Google (remplace celle-ci)</button>
+                <button onClick={() => answer('local')}>Garder celle de cet appareil</button>
+                <button className="ghost" onClick={() => answer(null)}>Annuler</button>
+              </div>
+            </>)}
           </div>
         </div>
       )}
