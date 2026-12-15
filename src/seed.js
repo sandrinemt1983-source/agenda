@@ -11,6 +11,12 @@ export const SAMPLE_PHOTOS = {
   foret: scene('#e4f0d6', '#fbf6e5', '#f7c66b', '#a8c99a', '#6f9e6a'),
 };
 
+// Carnet vierge pour une nouvelle personne / un nouvel appareil : seulement les jours fériés
+export function blank() {
+  const d = seed();
+  return { ...d, days: {}, weekNotes: {}, monthNotes: {}, habits: [], placed: {}, ink: {}, events: d.events.filter((e) => String(e.id).startsWith('ferie-')) };
+}
+
 export function seed() {
   const now = homeDate();
   const t = ymd(now);

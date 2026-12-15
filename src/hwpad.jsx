@@ -8,6 +8,12 @@ import { strokesToText } from './hw.js';
 const TEXTLIKE = /^(text|search|tel|email|url|)$/;
 export const isTextField = (el) => el && ((el.tagName === 'TEXTAREA') || (el.tagName === 'INPUT' && TEXTLIKE.test(el.getAttribute('type') || '')));
 
+// remplace tout le contenu d'un champ (gomme sur une ligne écrite)
+export function setFieldValue(f, v) {
+  const setter = Object.getOwnPropertyDescriptor(f.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set;
+  setter.call(f, v);
+  f.dispatchEvent(new Event('input', { bubbles: true }));
+}
 export function fillField(f, text) {
   const area = f.tagName === 'TEXTAREA';
   const was = f.value;

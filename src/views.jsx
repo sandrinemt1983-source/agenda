@@ -3,7 +3,7 @@ import {
   ChevronLeft, ChevronRight, Plus, X, Check, Droplet, Upload, Download, CalendarPlus, Copy, Trash2,
   Image as ImageIcon, Target, StickyNote, Sparkles, Shapes as ShapesIcon, Smile, RefreshCw, FileJson, Shuffle, Share2, Tablet, Smartphone, Monitor, Cloud,
 } from 'lucide-react';
-import { WEATHER, DAYS_LONG, DAYS_SHORT, MONTHS_LONG, ALL_CATS, AVATAR_PRESETS, AVATAR_OPTIONS, MY_LOOK, PHOTO_KEYS, PHOTO_FILTERS, SHAPE_FILLS, SHAPE_KINDS } from './data.js';
+import { WEATHER, DAYS_LONG, DAYS_SHORT, MONTHS_LONG, ALL_CATS, AVATAR_PRESETS, AVATAR_OPTIONS, PHOTO_KEYS, PHOTO_FILTERS, SHAPE_FILLS, SHAPE_KINDS } from './data.js';
 import { ymd, parseYmd, uid, parseICS, buildICS, googleLink, pad } from './ics.js';
 import { BY_ID, MoodSticker, Badge } from './items.jsx';
 import { readG, writeG, clientId, googleAvailable, disconnect, extras, addAccount, removeAccount } from './gsync.js';
@@ -549,7 +549,8 @@ export function AvatarMaker({ ctx }) {
       <div className="maker-act">
         <button className="pri" onClick={() => photoIn.current.click()}><ImageIcon size={14} /> {cfg.photo ? 'Changer ma photo' : 'Importer mon avatar (photo)'}</button>
         {cfg.photo && <button onClick={() => set('photo', undefined)}><X size={14} /> Revenir au dessin</button>}
-        {!cfg.photo && <button onClick={() => setDb((x) => ({ ...x, avatar: { ...MY_LOOK } }))}><Smile size={14} /> Mon look</button>}
+        {!cfg.photo && db.myLook && <button onClick={() => setDb((x) => ({ ...x, avatar: { ...x.myLook } }))}><Smile size={14} /> Mon look</button>}
+        {!cfg.photo && <button onClick={() => { setDb((x) => ({ ...x, myLook: { ...x.avatar } })); ctx.toast('Enregistré comme « Mon look » ✓'); }}>★ Garder comme mon look</button>}
       </div>
       <input ref={photoIn} type="file" accept="image/*" hidden onChange={pickPhoto} />
       {raw && <PhotoCrop src={raw} onCancel={() => setRaw(null)} onDone={(d) => { setDb((x) => ({ ...x, avatar: { ...x.avatar, photo: d, glasses: 0, extra: 0 } })); setRaw(null); ctx.toast('Avatar enregistré ✓'); }} />}
@@ -720,7 +721,7 @@ function GoogleBox({ ctx }) {
   const last = g.lastSync ? new Date(g.lastSync).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : null;
   return (
     <div className="gbox">
-      <p className="help">Un seul bouton synchronise vos rendez-vous avec <b>Google Agenda</b> et tout le carnet (notes, encre, stickers) entre la tablette et l'iPhone, via votre compte Google.</p>
+      <p className="help">Un seul bouton synchronise vos rendez-vous avec <b>Google Agenda</b> et tout le carnet (notes, encre, stickers) entre tes appareils (tablette, téléphone, ordinateur), via ton compte Google.</p>
       {!GOOGLE_CLIENT_ID && (
         <label className="help">Identifiant client Google (réglage unique)
           <input value={id} placeholder="xxxx.apps.googleusercontent.com" onChange={(e) => setId(e.target.value)} onBlur={() => { writeG({ clientId: id.trim() }); force((n) => n + 1); }} />
@@ -762,7 +763,7 @@ export function SyncRight({ ctx }) {
     <div className="pg-in sync">
       <div className="lbl">Sauvegarde du carnet</div>
       <p className="help">Tout est enregistré automatiquement sur cet appareil. Pour une copie de secours, enregistrez un fichier sur la tablette (dossier Téléchargements) : « Importer JSON » le remet en place si besoin.</p>
-      <button className="pri wide" onClick={() => { saveFile(`mon-carnet-${ymd(new Date())}.json`, JSON.stringify(db)); setDb((x) => ({ ...x, settings: { ...x.settings, lastBackup: new Date().toISOString() } })); toast('Copie enregistrée dans Téléchargements ✓'); }}>💾 Sauvegarder sur la tablette</button>
+      <button className="pri wide" onClick={() => { saveFile(`mon-carnet-${ymd(new Date())}.json`, JSON.stringify(db)); setDb((x) => ({ ...x, settings: { ...x.settings, lastBackup: new Date().toISOString() } })); toast('Copie enregistrée dans Téléchargements ✓'); }}>💾 Sauvegarder sur cet appareil</button>
       <p className="help">{db.settings.lastBackup ? `Dernière sauvegarde fichier : ${new Date(db.settings.lastBackup).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}` : 'Aucune sauvegarde fichier pour le moment.'}</p>
       <div className="sync-act">
         <button className="pri" onClick={() => saveFile('mon-carnet.json', JSON.stringify(db))}><FileJson size={14} /> Exporter JSON</button>
@@ -775,7 +776,7 @@ export function SyncRight({ ctx }) {
       {paste && <button className="pri wide" onClick={() => load(paste)}>Charger ce carnet</button>}
       <div className="lbl">Mode d'emploi</div>
       <SyncHelp />
-      <button className="ghost" onClick={resetDemo}><RefreshCw size={14} /> Recharger le carnet d'exemple</button>
+      <button className="ghost" onClick={resetDemo}><RefreshCw size={14} /> Carnet vierge ou carnet d'exemple…</button>
       <p className="help" style={{ opacity: 0.6 }}>Version de l'appli : {typeof __BUILD__ !== 'undefined' ? __BUILD__ : 'dev'}</p>
     </div>
   );

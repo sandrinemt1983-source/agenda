@@ -1,22 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Redo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2, Cloud, RefreshCw, Type, Search, Bell,
-  Target, Printer, Sun, Moon, PenLine, LayoutTemplate, BookMarked, Menu,
+  Target, Printer, Sun, Moon, PenLine, LayoutTemplate, BookMarked, Menu, Share2,
 } from 'lucide-react';
 import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, homeDate, clampRange, holidayEvents } from './data.js';
 import { ymd, uid } from './ics.js';
-import { seed } from './seed.js';
+import { seed, blank } from './seed.js';
 import { merge, syncMerge, merge3 } from './merge.js';
 // rendez-vous : version synchronisée + ceux ajoutés pendant la synchro
 const unionEvents = (synced, now, before) => { const old = new Set(before.map((e) => e.id)); return [...synced, ...now.filter((e) => !old.has(e.id))]; };
 import { idbGet, idbSet, persist } from './store.js';
+import { PUBLIC_URL } from './config.js';
 import { strokesToText } from './hw.js';
 import { BudgetLeft, BudgetRight } from './budget.jsx';
 import { ListsLeft, ListsRight, SearchModal, useReminders } from './extras.jsx';
 import { NotesPage, notebookOf, boardsOf } from './boards.jsx';
 import { ProgressModal } from './progress.jsx';
 import { reconcileSched, schedBaseline } from './schedsync.js';
-import { HandwritePad, useHandwritePad, fillField } from './hwpad.jsx';
+import { HandwritePad, useHandwritePad, fillField, setFieldValue } from './hwpad.jsx';
 import { SuivisLeft, SuivisRight } from './suivis.jsx';
 import { EvPromptCard, EventSheet, Pomodoro, usePomodoro, MonthCover, TemplatesModal, TocModal, BM_COLORS, PAPERS } from './plus.jsx';
 import { Avatar } from './avatar.jsx';
@@ -43,7 +44,8 @@ const load = () => {
       return d;
     }
   } catch { /* */ }
-  return seed();
+  if (/[?&]exemple\b/.test(location.search)) return seed();
+  return blank(); // nouvel appareil / nouvelle personne : carnet vierge (l'exemple se recharge depuis Synchro)
 };
 
 const DW = 504, DH = 700; // format de référence d'une page
@@ -237,6 +239,7 @@ export default function App() {
   const [progOpen, setProgOpen] = useState(false);
   const [tplOpen, setTplOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
   const [mCover, setMCover] = useState(false);
   const [pomo, setPomo, startPomo] = usePomodoro();
@@ -383,11 +386,12 @@ export default function App() {
 
   // Mise en page : double page en paysage large, sinon page unique
   const dual = box.w > box.h && box.w >= 760;
-  const TAB_H = 38, SIDE_W = dual ? 40 : 30, SPINE = dual ? 34 : 0;
+  const phone = !dual && box.w < 520; // téléphone : onglets en bas d'écran, page sur toute la largeur
+  const TAB_H = phone ? 0 : 38, SIDE_W = phone ? 0 : dual ? 40 : 30, SPINE = dual ? 34 : 0;
   // Les pages ont TOUJOURS le même format et la même mise en page (celle de la tablette, 504 × 700),
   // simplement mises à l'échelle de l'écran : l'écriture et les stickers restent exactement à leur place
   // sur la tablette, l'iPhone et l'ordinateur.
-  const AR = DW / DH, narrow = !dual && box.w < 520;
+  const AR = DW / DH, narrow = phone;
   let pageH;
   if (dual) { pageH = Math.min(box.h - TAB_H - 10, (box.w - SIDE_W - SPINE - 16) / 2 / AR); }
   else {
@@ -428,6 +432,12 @@ export default function App() {
     if (dir > 0) { if (idx === 0) { setIdx(1); setAnim('in-r'); } else if (paged && step(1)) setIdx(0); }
     else { if (idx === 1) { setIdx(0); setAnim('in-l'); } else if (paged && step(-1)) setIdx(1); }
   };
+  const shareApp = async () => {
+    const url = /github\.io$/.test(location.hostname) ? location.origin + location.pathname.replace(/index\.html$/, '') : PUBLIC_URL;
+    const text = 'Voici l\'agenda digital 2026/2027 que j\'utilise. Ouvre le lien, puis « Ajouter à l\'écran d\'accueil ». Ton carnet est vierge et reste sur ton téléphone.';
+    try { if (navigator.share) { await navigator.share({ title: 'Agenda digital 2026/2027', text, url }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(text + '\n' + url); toast('Lien copié ✓ colle-le dans un message'); } catch { toast(url); }
+  };
   const go = (v, d) => { setView(v); if (d) setDate(clampRange(new Date(d))); setIdx(0); setSelected(null); setAnim('in-r'); };
 
   const setDay = (k, p) => setDb((x) => ({ ...x, days: { ...x.days, [k]: { ...(x.days[k] || {}), ...p } } }));
@@ -446,8 +456,9 @@ export default function App() {
     setDb((x) => ({ ...x, ink: { ...x.ink, [key]: [...(x.ink[key] || []), st] } }));
     history.current.push(key); lastPage.current = key;
     pendingInk.current.push({ key, st });
-    if ((st.tool === 'pen' || st.tool === 'marker') && s0.hwFields !== false) { clearTimeout(fieldTimer.current); fieldTimer.current = setTimeout(() => fieldsRef.current(), 2500); }
+    if ((st.tool === 'pen' || st.tool === 'marker') && s0.hwFields !== false) { clearTimeout(fieldTimer.current); fieldTimer.current = setTimeout(() => fieldsRef.current(), FIELD_DELAY); }
     if (st.tool === 'eraser') {
+      eraseFields(key, st);
       // la gomme efface aussi les textes convertis qu'elle touche
       const hit = (db.placed[key] || []).filter((it) => {
         if (it.kind !== 'text') return false;
@@ -481,10 +492,44 @@ export default function App() {
     hist.current.force = true;
     setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).filter((st, i) => !(kill.has(i) && st === strokes[i])) } }));
   };
+  // Gomme passée sur une ligne déjà convertie en texte (tâche, case de la semaine…) : efface ce texte-là
+  const eraseFields = (key, st) => {
+    const page = document.querySelector(`.page[data-key="${CSS.escape(key)}"]`); if (!page) return;
+    const pr = page.getBoundingClientRect();
+    const pts = st.points.map(([x, y]) => [pr.left + x * pr.width, pr.top + y * pr.height]);
+    const fields = [...page.querySelectorAll('.content input, .content textarea')].filter((f) => !f.readOnly && !f.disabled && f.offsetParent && f.value
+      && (f.tagName === 'TEXTAREA' ? !f.closest('.notes-in, .sync') : /^(text|search|tel|email|)$/.test(f.getAttribute('type') || '')));
+    for (const f of fields) {
+      const r = f.getBoundingClientRect();
+      const inside = pts.filter(([x, y]) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
+      if (!inside.length) continue;
+      if (f.tagName !== 'TEXTAREA') {
+        // il faut balayer une bonne partie de la ligne (pas juste l'effleurer)
+        const xs = inside.map((q) => q[0]);
+        if (Math.max(...xs) - Math.min(...xs) < Math.min(r.width * 0.25, 40 * (r.height / f.offsetHeight || 1))) continue;
+        setFieldValue(f, '');
+        continue;
+      }
+      const cs = getComputedStyle(f), k = r.height / (f.offsetHeight || r.height);
+      const lh = (parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.25) * k, top = r.top + (parseFloat(cs.paddingTop) || 0) * k - f.scrollTop * k;
+      // lignes réelles affichées (retours à la ligne automatiques compris) mesurées avec un clone invisible
+      const lines = f.value.split('\n');
+      const m = document.createElement('div');
+      Object.assign(m.style, { position: 'fixed', visibility: 'hidden', left: '-9999px', top: '0', width: f.clientWidth + 'px', font: cs.font, letterSpacing: cs.letterSpacing, lineHeight: cs.lineHeight, padding: cs.padding, whiteSpace: 'pre-wrap', wordBreak: 'break-word', boxSizing: 'border-box' });
+      document.body.appendChild(m);
+      let row = 0; const span = [];
+      for (const ln of lines) { m.textContent = ln || ' '; const n = Math.max(1, Math.round((m.scrollHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0)) / (lh / k))); span.push([row, row + n]); row += n; }
+      m.remove();
+      const hit = new Set();
+      inside.forEach(([, y]) => { const rr = Math.floor((y - top) / lh); span.forEach(([a, b], i) => { if (rr >= a && rr < b) hit.add(i); }); });
+      if (hit.size) setFieldValue(f, lines.filter((_, i) => !hit.has(i)).join('\n'));
+    }
+  };
   // Écriture manuscrite -> texte : convertit ce qui a été écrit depuis la dernière conversion
   const pendingInk = useRef([]);
   // Écrire au stylet sur une ligne (tâche, repas, heure, gratitude…) : le texte reconnu va dans le champ
   const fieldTimer = useRef(null), fieldsRef = useRef(() => {});
+  const FIELD_DELAY = 1200; // ms après le dernier trait
   const fieldsRun = useRef(null);
   fieldsRef.current = () => { if (!fieldsRun.current) fieldsRun.current = fillFields().finally(() => { fieldsRun.current = null; }); return fieldsRun.current; };
   const fillFields = async () => {
@@ -591,9 +636,10 @@ export default function App() {
   useEffect(() => {
     if (!hydrated) return;
     const last = db.settings.lastBackup ? new Date(db.settings.lastBackup) : null, today = ymd(new Date());
-    if ((!last || Date.now() - last > 7 * 864e5) && localStorage.getItem('agenda-digital-bk-nag') !== today) {
+    if (!last) { setS({ lastBackup: new Date().toISOString() }); return; } // nouveau carnet : premier rappel dans 7 jours
+    if (Date.now() - last > 7 * 864e5 && localStorage.getItem('agenda-digital-bk-nag') !== today) {
       localStorage.setItem('agenda-digital-bk-nag', today);
-      setTimeout(() => toast('💾 Pensez à sauvegarder votre carnet : onglet Synchro › « Sauvegarder sur la tablette »'), 2500);
+      if (!gOn) setTimeout(() => toast('💾 Pense à sauvegarder ton carnet (onglet Synchro)'), 2500);
     }
   }, [hydrated]);
 
@@ -630,9 +676,17 @@ export default function App() {
     g.base = { ...z, ox: r.left - z.x, oy: r.top - z.y, p };
     if (p.length >= 2) { g.base.d = Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y) || 1; g.base.mx = (p[0].x + p[1].x) / 2; g.base.my = (p[0].y + p[1].y) / 2; }
   };
+  // mode Stylet avec le doigt / un stylet basique : l'encre garde le 1er doigt pour elle ; on le note quand même
+  // (phase de capture) pour qu'un 2e doigt permette de pincer / déplacer la page zoomée
+  const zCap = (e) => {
+    if (e.pointerType !== 'touch' || mode !== 'pen' || !allowFinger || e.target.closest('.item,.itemtools,.pager')) return;
+    const g = zg.current; if (g.pts.size >= 2 || g.pts.has(e.pointerId)) return;
+    g.pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); zRebase();
+    if (g.pts.size === 2) sw.current = null;
+  };
   const zDown = (e) => {
     if (e.pointerType !== 'touch' || e.target.closest('.item,.itemtools')) return;
-    const g = zg.current; if (g.pts.size >= 2) return;
+    const g = zg.current; if (g.pts.size >= 2 || g.pts.has(e.pointerId)) return;
     g.pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); zRebase();
     if (g.pts.size === 2) sw.current = null;
     if (g.pts.size === 1) {
@@ -658,7 +712,7 @@ export default function App() {
       // le point sous les doigts reste sous les doigts
       const ux = (b.mx - b.ox - b.x) / b.s, uy = (b.my - b.oy - b.y) / b.s;
       setZoom(s === 1 ? { s: 1, x: 0, y: 0 } : { s, x: mx - b.ox - s * ux, y: my - b.oy - s * uy });
-    } else if (p.length === 1 && b.s > 1) {
+    } else if (p.length === 1 && b.s > 1 && !(mode === 'pen' && allowFinger)) {
       setZoom({ s: b.s, x: b.x + (p[0].x - b.p[0].x), y: b.y + (p[0].y - b.p[0].y) });
     }
   };
@@ -752,19 +806,7 @@ export default function App() {
   if (!open) return <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}><Cover s={s} setS={setS} avatar={db.avatar} onOpen={() => setOpen(true)} /></div>;
 
   const colors = pen.tool === 'highlighter' ? HL_COLORS : PEN_COLORS;
-  return (
-    <div className={'app' + (full === 'immersif' ? ' immersif' : '') + (s.dark ? ' dark' : '')} style={cssVars}>
-      <header className="bar scroll">
-        <button className="tb" onClick={() => { setOpen(false); setSelected(null); }} title="Fermer le carnet"><BookOpen size={18} /><span>Fermer</span></button>
-        <div className="seg" role="group" aria-label="Mode">
-          <button className={mode === 'pen' ? 'on' : ''} onClick={() => { setMode('pen'); setSelected(null); }}><PenTool size={16} /><span>Stylet</span></button>
-          <button className={mode === 'touch' ? 'on' : ''} onClick={() => setMode('touch')}><Hand size={16} /><span>Tactile</span></button>
-        </div>
-        <div className="seg undo">
-          <button onClick={undo} disabled={!hist.current.past.length} title="Annuler (ou touchez l'écran à 2 doigts)" aria-label="Annuler"><Undo2 size={17} /></button>
-          <button onClick={redo} disabled={!hist.current.future.length} title="Rétablir (ou touchez l'écran à 3 doigts)" aria-label="Rétablir"><Redo2 size={17} /></button>
-        </div>
-        {mode === 'pen' && (
+  const penTools = mode === 'pen' && (
           <>
             <div className="seg tools">
               {TOOLS.map((t) => (
@@ -789,7 +831,20 @@ export default function App() {
             <button className={'tb' + (s0.hwFields !== false ? ' on' : '')} onClick={() => { setS({ hwFields: s0.hwFields === false }); toast(s0.hwFields === false ? 'Écrire sur une ligne la remplit en texte ✓' : 'Écriture libre : l\'encre reste dessinée'); }} title="Écrire sur une ligne (tâche, repas, heure…) la remplit en texte"><PenLine size={17} /><span>Lignes → texte</span></button>
             <button className={'tb' + (allowFinger ? ' on' : '')} onClick={() => setAllowFinger((v) => !v)} title={allowFinger ? 'Le doigt dessine aussi' : 'Stylet uniquement (le doigt est ignoré)'}><Fingerprint size={17} /><span>{allowFinger ? 'Doigt' : 'Stylet seul'}</span></button>
           </>
-        )}
+  );
+  return (
+    <div className={'app' + (full === 'immersif' ? ' immersif' : '') + (s.dark ? ' dark' : '')} style={cssVars}>
+      <header className="bar scroll">
+        <button className="tb" onClick={() => { setOpen(false); setSelected(null); }} title="Fermer le carnet"><BookOpen size={18} /><span>Fermer</span></button>
+        <div className="seg" role="group" aria-label="Mode">
+          <button className={mode === 'pen' ? 'on' : ''} onClick={() => { setMode('pen'); setSelected(null); }}><PenTool size={16} /><span>Stylet</span></button>
+          <button className={mode === 'touch' ? 'on' : ''} onClick={() => setMode('touch')}><Hand size={16} /><span>Tactile</span></button>
+        </div>
+        <div className="seg undo">
+          <button onClick={undo} disabled={!hist.current.past.length} title="Annuler (ou touchez l'écran à 2 doigts)" aria-label="Annuler"><Undo2 size={17} /></button>
+          <button onClick={redo} disabled={!hist.current.future.length} title="Rétablir (ou touchez l'écran à 3 doigts)" aria-label="Rétablir"><Redo2 size={17} /></button>
+        </div>
+        {!narrow && penTools}
         <span className="grow" />
         <button className="tb" onClick={() => go(dated || view === 'budget' ? view : 'day', homeDate())} title="Aujourd'hui"><CalendarHeart size={17} /><span>Aujourd'hui</span></button>
         {gOn && <button className={'tb' + (!hasToken() && !gs.busy ? ' stale' : '')} onClick={() => gSync()} disabled={gs.busy} title={hasToken() ? 'Synchronisé automatiquement · toucher pour synchroniser maintenant' : 'Toucher pour reconnecter Google : la synchro repart toute seule pendant 1 h'}>{gs.busy ? <RefreshCw size={17} className="spin" /> : <Cloud size={17} />}<span>Synchro</span></button>}
@@ -804,6 +859,7 @@ export default function App() {
         <button className="tb opt" onClick={() => setSettings(true)} title="Personnaliser"><Palette size={17} /><span>Style</span></button>
         <button className="tb opt" onClick={toggleFull} title={full ? 'Quitter le plein écran' : 'Plein écran'}>{full ? <Minimize2 size={17} /> : <Maximize2 size={17} />}<span>{full ? 'Réduire' : 'Plein écran'}</span></button>
       </header>
+      {narrow && mode === 'pen' && <div className="bar penrow">{penTools}</div>}
       {full === 'immersif' && (
         <div className="fab">
           <button className={mode === 'pen' ? 'on' : ''} onClick={() => { setMode(mode === 'pen' ? 'touch' : 'pen'); setSelected(null); }} title={mode === 'pen' ? 'Mode tactile' : 'Mode stylet'}>{mode === 'pen' ? <PenTool size={18} /> : <Hand size={18} />}</button>
@@ -813,17 +869,17 @@ export default function App() {
         </div>
       )}
 
-      <main ref={area} className={'desk' + (zoom.s > 1 ? ' zoomed' : '') + (narrow ? ' narrow' : '')} onPointerDown={swDown} onPointerUp={swUp} onPointerMove={zMove} onPointerCancel={zUp} onTouchStart={tStart} onTouchMove={tMove} onTouchEnd={tEnd}>
+      <main ref={area} className={'desk' + (zoom.s > 1 ? ' zoomed' : '') + (narrow ? ' narrow' : '')} onPointerDownCapture={zCap} onPointerDown={swDown} onPointerUp={swUp} onPointerMove={zMove} onPointerCancel={zUp} onTouchStart={tStart} onTouchMove={tMove} onTouchEnd={tEnd}>
         <div ref={bookRef} className={'book' + (narrow ? ' narrow' : '')} style={{ width: dual ? pageW * 2 + SPINE + SIDE_W : pageW + SIDE_W + (narrow ? 0 : 14), transform: zoom.s > 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : undefined, transformOrigin: '0 0' }}>
-          <nav className="toptabs scroll" style={{ height: TAB_H }}>
+          {!narrow && <nav className="toptabs scroll" style={{ height: TAB_H }}>
             {TABS.map((t) => (
               <button key={t.id} className={(view === t.id ? 'on' : '') + (s0.tabDeco !== false ? ' tdeco tp' + (TABS.indexOf(t) % 4) : '')} style={{ background: t.color }} onClick={() => go(t.id)}>{s0.tabDeco !== false && <span className="ti">{t.ic}</span>}{t.label}</button>
             ))}
-          </nav>
+          </nav>}
           <div className="spread">
             {!dual && !narrow && <Spiral n={Math.floor(pageH / 26)} />}
             {dual ? <>{renderPage(0)}<div className="spine" style={{ width: SPINE, height: pageH }}><Spiral n={Math.floor(pageH / 26)} /></div>{renderPage(1)}</> : renderPage(idx)}
-            <nav className="sidetabs" style={{ height: pageH, width: SIDE_W }}>
+            {!narrow && <nav className="sidetabs" style={{ height: pageH, width: SIDE_W }}>
               {YEARS.map((y) => (
                 <button key={y} className={'yr' + (date.getFullYear() === y ? ' on' : '')} onClick={() => go(view === 'month' || view === 'week' || view === 'day' ? view : 'month', new Date(y, date.getMonth(), Math.min(date.getDate(), 28)))}>
                   {dual ? y : String(y).slice(2)}
@@ -833,17 +889,26 @@ export default function App() {
                 <button key={m} style={{ background: MONTH_COLORS[i] }} className={view === 'month' && date.getMonth() === i ? 'on' : ''}
                   onClick={() => go('month', new Date(date.getFullYear(), i, 1))}>{m}</button>
               ))}
-            </nav>
+            </nav>}
           </div>
           {!dual && (
             <div className="pager">
               <button onClick={() => turn(-1)} aria-label="Page précédente"><ChevronLeft size={18} /></button>
-              <span>{idx === 0 ? 'Page gauche' : 'Page droite'} · balayez pour tourner</span>
+              {narrow && <button className={'pz' + (zoom.s > 1 ? ' on' : '')} onClick={() => setZoom(zoom.s > 1 ? { s: 1, x: 0, y: 0 } : { s: 2, x: -pageW / 2, y: 0 })} aria-label="Loupe"><Search size={16} /><b>{zoom.s > 1 ? 'Taille normale' : 'Loupe ×2'}</b></button>}
+              <span>{idx === 0 ? 'Page gauche' : 'Page droite'}{narrow ? '' : ' · balayez pour tourner'}</span>
               <button onClick={() => turn(1)} aria-label="Page suivante"><ChevronRight size={18} /></button>
             </div>
           )}
         </div>
       </main>
+      {narrow && (
+        <nav className="phonenav" onPointerDown={(e) => e.stopPropagation()}>
+          {[['day', '☀️', 'Jour'], ['week', '🗓️', 'Semaine'], ['month', '🌙', 'Mois'], ['lists', '✅', 'Listes']].map(([v, ic, l]) => (
+            <button key={v} className={view === v ? 'on' : ''} onClick={() => go(v)}><span>{ic}</span>{l}</button>
+          ))}
+          <button className={navOpen || !['day', 'week', 'month', 'lists'].includes(view) ? 'on' : ''} onClick={() => setNavOpen(true)}><span>📚</span>Onglets</button>
+        </nav>
+      )}
 
       {drawer && (
         <aside className="drawer" onPointerDown={(e) => e.stopPropagation()}>
@@ -948,11 +1013,12 @@ export default function App() {
       {confirmReset && (
         <div className="modal">
           <div className="sheet small">
-            <b>Recharger le carnet d'exemple ?</b>
-            <p className="help">Vos pages actuelles seront remplacées. Exportez-les en JSON avant si besoin.</p>
+            <b>Remplacer tout le carnet ?</b>
+            <p className="help">Tes pages actuelles seront remplacées. Exporte-les en JSON avant si besoin.</p>
             <div className="sync-act">
               <button onClick={() => setConfirmReset(false)}>Annuler</button>
-              <button className="pri" onClick={() => { setDb(seed()); setConfirmReset(false); toast('Carnet d\'exemple rechargé'); }}>Remplacer</button>
+              <button onClick={() => { setDb(blank()); setConfirmReset(false); toast('Carnet vierge ✓'); }}>Carnet vierge</button>
+              <button className="pri" onClick={() => { setDb(seed()); setConfirmReset(false); toast('Carnet d\'exemple chargé'); }}>Carnet d'exemple</button>
             </div>
           </div>
         </div>
@@ -991,6 +1057,22 @@ export default function App() {
 
       {searchOpen && <SearchModal ctx={ctx} onClose={() => setSearchOpen(false)} />}
       {progOpen && <ProgressModal ctx={ctx} onClose={() => setProgOpen(false)} />}
+      {navOpen && (
+        <div className="modal" onPointerDown={(e) => e.target === e.currentTarget && setNavOpen(false)}>
+          <div className="sheet small nav-sheet">
+            <div className="dh"><b>📚 Onglets du carnet</b><button onClick={() => setNavOpen(false)} aria-label="Fermer"><X size={18} /></button></div>
+            <div className="nav-tabs">
+              {TABS.map((t) => <button key={t.id} className={view === t.id ? 'on' : ''} style={{ background: t.color }} onClick={() => { setNavOpen(false); go(t.id); }}><span>{t.ic}</span>{t.label}</button>)}
+            </div>
+            <div className="sec">Aller au mois</div>
+            <div className="nav-years">{YEARS.map((y) => <button key={y} className={date.getFullYear() === y ? 'on' : ''} onClick={() => go(view === 'month' || view === 'week' || view === 'day' ? view : 'month', new Date(y, date.getMonth(), Math.min(date.getDate(), 28)))}>{y}</button>)}</div>
+            <div className="nav-months">
+              {MONTHS.map((m, i) => <button key={m} style={{ background: MONTH_COLORS[i] }} className={view === 'month' && date.getMonth() === i ? 'on' : ''} onClick={() => { setNavOpen(false); go('month', new Date(date.getFullYear(), i, 1)); }}>{m}</button>)}
+            </div>
+            <button className="more-it" onClick={() => { setNavOpen(false); go('day', homeDate()); }}>📍 Aujourd'hui</button>
+          </div>
+        </div>
+      )}
       {moreOpen && (
         <div className="modal" onPointerDown={(e) => e.target === e.currentTarget && setMoreOpen(false)}>
           <div className="sheet small more-sheet">
@@ -1004,8 +1086,9 @@ export default function App() {
               [Palette, 'Personnaliser (style, papier, couverture…)', () => setSettings(true)],
               [Printer, 'Imprimer / PDF', () => { setSelected(null); setTimeout(() => window.print(), 80); }],
               [full ? Minimize2 : Maximize2, full ? 'Quitter le plein écran' : 'Plein écran', toggleFull],
+              [Share2, 'Partager l\'application', shareApp],
             ].map(([I, l, f]) => <button key={l} className="more-it" onClick={() => { setMoreOpen(false); f(); }}><I size={18} /> {l}</button>)}
-            <p className="help">Astuce : touchez deux fois la page pour zoomer (et deux fois encore pour revenir), pincez pour ajuster.</p>
+            <p className="help">Astuces : en mode Tactile, touchez deux fois la page pour zoomer ; en mode Stylet, utilisez le bouton « Loupe ×2 » sous la page. Pincez à deux doigts pour ajuster ou déplacer la page zoomée.</p>
           </div>
         </div>
       )}
