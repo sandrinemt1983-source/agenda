@@ -3,7 +3,7 @@ import { X, Plus, Trash2, Play, Pause, Square, SkipForward, Bookmark, ChevronDow
 import { MONTHS_LONG, DAYS_SHORT, DAYS_LONG, TABS, YEARS } from './data.js';
 import { uid, ymd, pad, parseYmd } from './ics.js';
 import { BY_ID } from './items.jsx';
-import { RRULES, rruleLabel } from './recur.js';
+import { RRULES, rruleLabel, UNITS, rrParts, buildRrule, isPreset } from './recur.js';
 
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const mondayOf = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
@@ -629,6 +629,7 @@ export function EventSheet({ ctx, evRef, onClose }) {
         <div className="es-chips">
           {RRULES.map(([v, l]) => <button key={v} className={(e.rrule || '') === v ? 'on' : ''} onClick={() => set({ rrule: v })}>{v === 'FREQ=WEEKLY' ? `Chaque ${DAYS_LONG[(new Date(e.start).getDay() + 6) % 7].toLowerCase()}` : v === 'FREQ=MONTHLY' ? `Le ${new Date(e.start).getDate()} du mois` : l}</button>)}
         </div>
+        <RecurCustom value={e.rrule || ''} start={e.start} allDay={e.allDay} onChange={(v) => set({ rrule: v })} />
         <div className="sec">Durée</div>
         <div className="es-chips">
           {DURS.map(([m, l]) => <button key={m} className={dur === m ? 'on' : ''} onClick={() => set({ end: new Date(+new Date(e.start) + m * 60e3).toISOString() })}>{l}</button>)}
@@ -646,3 +647,28 @@ export function EventSheet({ ctx, evRef, onClose }) {
   );
 }
 const isUrlP = (u) => /^https?:\/\/\S+$/i.test((u || '').trim());
+
+// « Personnaliser » : tous les N jours / semaines / mois / ans, jusqu'à une date facultative
+export function RecurCustom({ value, start, allDay, onChange, inline }) {
+  const custom = !!value && !isPreset(value);
+  const [open, setOpen] = useState(custom || !!inline);
+  const [p, setP] = useState(() => (value ? rrParts(value) : { freq: 'MONTHLY', n: 3, until: '' }));
+  useEffect(() => { if (value && !isPreset(value)) { setP(rrParts(value)); setOpen(true); } }, [value]);
+  const apply = (q) => { const np = { ...p, ...q }; setP(np); onChange(buildRrule(np, allDay)); };
+  return (
+    <div className={'rc-box' + (inline ? ' inline' : '')}>
+      {!inline && <div className="es-chips"><button className={custom || open ? 'on' : ''} onClick={() => { if (open && custom) { setOpen(false); onChange(''); } else { setOpen(true); onChange(buildRrule(p, allDay)); } }}>⚙︎ Personnaliser…</button></div>}
+      {open && (
+        <div className="rc-row">
+          <span>Tous les</span>
+          <input type="number" min="1" max="99" inputMode="numeric" value={p.n} onChange={(x) => apply({ n: x.target.value })} aria-label="Intervalle" />
+          <select value={p.freq} onChange={(x) => apply({ freq: x.target.value })} aria-label="Unité">{UNITS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+          <span>jusqu'au</span>
+          <input type="date" value={p.until} min={String(start || '').slice(0, 10)} onChange={(x) => apply({ until: x.target.value })} aria-label="Date de fin" />
+          {p.until && <button className="rc-x" onClick={() => apply({ until: '' })} aria-label="Sans fin">✕</button>}
+          {value && <em>{rruleLabel(value, start || new Date())}</em>}
+        </div>
+      )}
+    </div>
+  );
+}

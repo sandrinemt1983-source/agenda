@@ -830,3 +830,11 @@ a.ib { text-decoration: none; display: grid; place-items: center; }
 .more-sheet .more-it { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 8px; font: 600 16px 'Inter'; border-bottom: 1px solid #f2e7ea; text-align: left; color: #3a2f33; }
 .desk.narrow { align-items: start; padding-top: 12px; }
 .seg.emode button { padding: 0 10px; font-size: 13px; }
+.rc-box { margin-top: 6px; }
+.rc-box.inline { flex-basis: 100%; margin: 0; }
+.rc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; padding: 8px 10px; border-radius: 12px; background: #fbf6f7; font: 600 13px 'Inter'; color: #4a3b3f; }
+.rc-row input[type=number] { width: 56px; padding: 5px 6px; border-radius: 8px; border: 1.5px solid #efe3e6; font: inherit; text-align: center; }
+.rc-row select, .rc-row input[type=date] { padding: 5px 8px; border-radius: 8px; border: 1.5px solid #efe3e6; font: inherit; background: #fff; }
+.rc-row em { flex-basis: 100%; font-style: normal; font-weight: 500; color: #8a7479; }
+.rc-row .rc-x { padding: 2px 8px; border-radius: 99px; background: #f6eef0; }
+.dark .rc-row { background: #2c2629; color: #eee; }

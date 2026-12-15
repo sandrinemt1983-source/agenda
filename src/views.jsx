@@ -17,8 +17,8 @@ import { BoardBar, boardsOf } from './boards.jsx';
 import { Pct, MonthGoals, monthGoalItems } from './progress.jsx';
 import { extraEvents, CountdownChips } from './suivis.jsx';
 import { clearSchedSource } from './schedsync.js';
-import { expandOn, RRULES, rruleLabel } from './recur.js';
-import { shownEvents, evColor, CalFilter, CalManager, calsOf, REMINDS, remindLabel, EvLinks, mapsLink, isUrl, QuoteOfDay, recurOn, recurLabel, FREQS, moveTodos, WeekStrip, SubChips, stickerSpec, resolveSpec, pushRecent, toggleFav, specKey } from './plus.jsx';
+import { expandOn, RRULES, rruleLabel, isPreset } from './recur.js';
+import { shownEvents, evColor, CalFilter, CalManager, calsOf, REMINDS, remindLabel, EvLinks, mapsLink, isUrl, QuoteOfDay, recurOn, recurLabel, FREQS, moveTodos, WeekStrip, SubChips, stickerSpec, resolveSpec, pushRecent, toggleFav, specKey, RecurCustom } from './plus.jsx';
 import { ItemBody } from './items.jsx';
 
 // couleur de l'agenda (Personnel, Travail…)
@@ -648,7 +648,8 @@ export function SyncLeft({ ctx }) {
           <option value="">Sans agenda</option>
           {calsOf(db).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <select value={f.rrule} onChange={(e) => setF({ ...f, rrule: e.target.value })} aria-label="Répéter">{RRULES.map(([v, l]) => <option key={v} value={v}>🔁 {l}</option>)}</select>
+        <select value={f.rcust || !isPreset(f.rrule) ? '__c' : f.rrule} onChange={(e) => setF({ ...f, rcust: e.target.value === '__c', rrule: e.target.value === '__c' ? (f.rrule || 'FREQ=MONTHLY;INTERVAL=3') : e.target.value })} aria-label="Répéter">{RRULES.map(([v, l]) => <option key={v} value={v}>🔁 {l}</option>)}<option value="__c">🔁 Personnaliser…</option></select>
+        {(f.rcust || !isPreset(f.rrule)) && <RecurCustom inline value={f.rrule} start={f.date || f.start} allDay={f.allDay} onChange={(v) => setF({ ...f, rrule: v })} />}
         <select value={f.remind} onChange={(e) => setF({ ...f, remind: e.target.value })} aria-label="Rappel">{REMINDS.map(([v, l]) => <option key={v} value={v}>🔔 {l}</option>)}</select>
         <input className="hw" placeholder="📍 Adresse (ouvre le GPS)" value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} aria-label="Adresse" />
         <input className="hw" type="url" placeholder="🎥 Lien visio (Meet, Zoom, Teams…)" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} aria-label="Lien visio" />

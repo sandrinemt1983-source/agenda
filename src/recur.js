@@ -34,15 +34,30 @@ export function expandOn(events, day) {
 }
 export const RRULES = [
   ['', 'Une seule fois'], ['FREQ=DAILY', 'Tous les jours'], ['FREQ=WEEKLY', 'Chaque semaine'], ['FREQ=WEEKLY;INTERVAL=2', 'Toutes les 2 semaines'],
-  ['FREQ=MONTHLY', 'Chaque mois'], ['FREQ=YEARLY', 'Chaque année'],
+  ['FREQ=MONTHLY', 'Chaque mois'], ['FREQ=MONTHLY;INTERVAL=3', 'Tous les 3 mois'], ['FREQ=YEARLY', 'Chaque année'],
 ];
 const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 export function rruleLabel(rr, start) {
   const r = parse(rr); if (!r.FREQ) return '';
   const d = new Date(start), n = +(r.INTERVAL || 1);
-  if (r.FREQ === 'DAILY') return n > 1 ? `Tous les ${n} jours` : 'Tous les jours';
-  if (r.FREQ === 'WEEKLY') return n > 1 ? `Un ${JOURS[d.getDay()]} sur ${n}` : `Tous les ${JOURS[d.getDay()]}s`;
-  if (r.FREQ === 'MONTHLY') return `Le ${d.getDate()} de chaque mois`;
-  if (r.FREQ === 'YEARLY') return 'Chaque année';
-  return 'Répété';
+  if (r.FREQ === 'DAILY') return (n > 1 ? `Tous les ${n} jours` : 'Tous les jours') + untilTxt(r);
+  if (r.FREQ === 'WEEKLY') return (n > 1 ? `Le ${JOURS[d.getDay()]}, toutes les ${n} semaines` : `Tous les ${JOURS[d.getDay()]}s`) + untilTxt(r);
+  let t = 'Répété';
+  if (r.FREQ === 'MONTHLY') t = n > 1 ? `Le ${d.getDate()}, tous les ${n} mois` : `Le ${d.getDate()} de chaque mois`;
+  if (r.FREQ === 'YEARLY') t = n > 1 ? `Tous les ${n} ans` : 'Chaque année';
+  return t + untilTxt(r);
 }
+const untilTxt = (r) => r.UNTIL ? ` jusqu'au ${r.UNTIL.slice(6, 8)}/${r.UNTIL.slice(4, 6)}/${r.UNTIL.slice(0, 4)}` : '';
+// règle personnalisée : tous les n jours / semaines / mois / ans, fin facultative (YYYY-MM-DD)
+export const UNITS = [['DAILY', 'jour(s)'], ['WEEKLY', 'semaine(s)'], ['MONTHLY', 'mois'], ['YEARLY', 'an(s)']];
+export function rrParts(rr) { const r = parse(rr); const u = r.UNTIL || ''; return { freq: r.FREQ || 'MONTHLY', n: +(r.INTERVAL || 1), until: u ? `${u.slice(0, 4)}-${u.slice(4, 6)}-${u.slice(6, 8)}` : '' }; }
+export function buildRrule({ freq, n, until }, allDay) {
+  n = Math.max(1, Math.min(99, Math.round(+n || 1)));
+  let s = `FREQ=${freq}` + (n > 1 ? `;INTERVAL=${n}` : '');
+  if (until) {
+    const [y, m, d] = until.split('-').map(Number);
+    s += ';UNTIL=' + (allDay ? `${y}${String(m).padStart(2, '0')}${String(d).padStart(2, '0')}` : new Date(y, m - 1, d, 23, 59, 59).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, ''));
+  }
+  return s;
+}
+export const isPreset = (rr) => RRULES.some(([v]) => v === (rr || ''));
