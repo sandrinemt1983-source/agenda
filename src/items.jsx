@@ -1,8 +1,21 @@
 import React, { useRef } from 'react';
+import { FONTS } from './data.js';
+
+// Mise en forme du texte des éléments (gras, italique, souligné, barré, taille, police, couleur)
+export const TEXT_KINDS = ['text', 'note', 'shape', 'goal'];
+export const TEXT_COLORS = ['#2b2430', '#c25b6e', '#5b6fb5', '#4f8a6a', '#d18b3c', '#8a63c9'];
+const FONT_IDS = Object.keys(FONTS);
+const fmt = (it) => ({
+  fontWeight: it.b ? 700 : undefined, fontStyle: it.i ? 'italic' : undefined,
+  textDecoration: [it.u && 'underline', it.st && 'line-through'].filter(Boolean).join(' ') || undefined,
+  fontFamily: it.font && FONTS[it.font] ? FONTS[it.font].css : undefined,
+  ...(it.tc ? { color: it.tc } : {}),
+});
 import { Minus, Plus, RotateCcw, RotateCw, Trash2, Pin, Square, SquareDashed, Paintbrush, ImagePlus } from 'lucide-react';
 import { ALL_CATS, SHAPE_FILLS } from './data.js';
 import { Avatar } from './avatar.jsx';
 import { DOODLE_BY_ID } from './doodles.js';
+import { Deco, DECO_COLORS } from './deco.jsx';
 
 export const DOODLE_COLORS = ['#2b2430', '#c25b6e', '#5b6fb5', '#4f8a6a', '#d18b3c', '#8a63c9', '#ffffff'];
 // Doodle dessiné à la main : l'image sert de masque, la couleur est libre
@@ -44,7 +57,7 @@ function ShapeItem({ it, onText, editable }) {
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="shape-svg">
         <path d={SHAPE_PATHS[it.shape] || SHAPE_PATHS.cadre} fill={it.fill} stroke="rgba(60,40,50,.45)" strokeWidth="1.6" strokeDasharray={dash} vectorEffect="non-scaling-stroke" />
       </svg>
-      <textarea className="hw shape-txt" value={it.text || ''} placeholder="Écrire ici…" readOnly={!editable}
+      <textarea className="hw shape-txt" style={fmt(it)} value={it.text || ''} placeholder="Écrire ici…" readOnly={!editable}
         onChange={(e) => onText(e.target.value)} />
     </div>
   );
@@ -54,7 +67,7 @@ function Goal({ it, onPatch, editable }) {
   return (
     <div className="goal-card">
       <div className="goal-pin" />
-      <input className="hw goal-t" value={it.title} readOnly={!editable} onChange={(e) => onPatch({ title: e.target.value })} />
+      <input className="hw goal-t" style={fmt(it)} value={it.title} readOnly={!editable} onChange={(e) => onPatch({ title: e.target.value })} />
       <div className="goal-bar"><div style={{ width: `${it.progress}%` }} /></div>
       <div className="goal-row">
         <button onClick={() => onPatch({ progress: Math.max(0, it.progress - 5) })} aria-label="Moins">−</button>
@@ -86,13 +99,14 @@ export function ItemBody({ it, onPatch, editable }) {
   switch (it.kind) {
     case 'mood': return <MoodSticker m={BY_ID[it.ref]} />;
     case 'doodle': return <Doodle id={it.ref} color={it.color} />;
+    case 'deco': return <Deco id={it.ref} color={it.color} uid={it.id} />;
     case 'badge': return <Badge b={BY_ID[it.ref]} />;
     case 'avatar': return <div className="avatar-st"><Avatar cfg={it.cfg} />{it.label && <span>{it.label}</span>}</div>;
     case 'image': return <img className="img-st" src={it.src} alt="Sticker" draggable={false} />;
     case 'polaroid': return <Polaroid it={it} onPatch={onPatch} editable={editable} />;
     case 'goal': return <Goal it={it} onPatch={onPatch} editable={editable} />;
-    case 'text': return <textarea className="hw text-it" style={{ fontSize: `${it.fs || 8}cqw`, color: it.color }} rows={(it.text.match(/\n/g) || []).length + 1} value={it.text} readOnly={!editable} onChange={(e) => onPatch({ text: e.target.value })} />;
-    case 'note': return <textarea className="hw note-it" style={{ background: it.fill }} value={it.text} readOnly={!editable} onChange={(e) => onPatch({ text: e.target.value })} />;
+    case 'text': return <textarea className="hw text-it" style={{ fontSize: `${(it.fs || 8) * (it.k || 1)}cqw`, color: it.color, ...fmt(it) }} rows={(it.text.match(/\n/g) || []).length + 1} value={it.text} readOnly={!editable} onChange={(e) => onPatch({ text: e.target.value })} />;
+    case 'note': return <textarea className="hw note-it" style={{ background: it.fill, ...fmt(it) }} value={it.text} readOnly={!editable} onChange={(e) => onPatch({ text: e.target.value })} />;
     case 'shape': return <ShapeItem it={it} editable={editable} onText={(text) => onPatch({ text })} />;
     default: return null;
   }
@@ -173,7 +187,7 @@ export function PlacedLayer({ items = [], interactive, selected, setSelected, on
     <div ref={box} className="placed">
       {items.map((it) => (
         <div key={it.id} className={'item' + (it.id === selected && interactive ? ' sel' : '') + (interactive ? ' live' : '')}
-          style={{ left: it.x + '%', top: it.y + '%', width: it.w + '%', transform: `translate(-50%,-50%) rotate(${it.rot || 0}deg)` }}
+          style={{ left: it.x + '%', top: it.y + '%', width: it.w + '%', transform: `translate(-50%,-50%) rotate(${it.rot || 0}deg)`, '--k': it.kind === 'text' ? 1 : (it.k || 1) }}
           onPointerDown={(e) => down(e, it)}>
           <ItemBody it={it} editable={interactive} onPatch={(p) => patch(it.id, p)} />
         </div>
@@ -185,8 +199,21 @@ export function PlacedLayer({ items = [], interactive, selected, setSelected, on
           <button aria-label="Agrandir" onClick={() => patch(sel.id, { w: Math.min(100, sel.w * 1.12) })}><Plus size={16} /></button>
           <button aria-label="Rotation gauche" onClick={() => patch(sel.id, { rot: (sel.rot || 0) - 8 })}><RotateCcw size={16} /></button>
           <button aria-label="Rotation droite" onClick={() => patch(sel.id, { rot: (sel.rot || 0) + 8 })}><RotateCw size={16} /></button>
+          {TEXT_KINDS.includes(sel.kind) && (<>
+            <button aria-label="Texte plus petit" className="txt" onClick={() => patch(sel.id, { k: Math.max(0.5, +((sel.k || 1) - 0.15).toFixed(2)) })}>A−</button>
+            <button aria-label="Texte plus grand" className="txt" onClick={() => patch(sel.id, { k: Math.min(3, +((sel.k || 1) + 0.15).toFixed(2)) })}>A+</button>
+            <button aria-label="Gras" className={'txt fmt' + (sel.b ? ' on' : '')} onClick={() => patch(sel.id, { b: !sel.b })}><b>G</b></button>
+            <button aria-label="Italique" className={'txt fmt' + (sel.i ? ' on' : '')} onClick={() => patch(sel.id, { i: !sel.i })}><i>I</i></button>
+            <button aria-label="Souligné" className={'txt fmt' + (sel.u ? ' on' : '')} onClick={() => patch(sel.id, { u: !sel.u })}><u>S</u></button>
+            <button aria-label="Barré" className={'txt fmt' + (sel.st ? ' on' : '')} onClick={() => patch(sel.id, { st: !sel.st })}><s>B</s></button>
+            <button aria-label="Police" className="txt" style={{ fontFamily: FONTS[sel.font]?.css }} onClick={() => patch(sel.id, { font: FONT_IDS[(FONT_IDS.indexOf(sel.font) + 1) % FONT_IDS.length] })}>Aa</button>
+            <button aria-label="Couleur du texte" onClick={() => { const cur = sel.tc || sel.color || TEXT_COLORS[0]; patch(sel.id, { tc: TEXT_COLORS[(TEXT_COLORS.indexOf(cur) + 1) % TEXT_COLORS.length] }); }}><span className="dot" style={{ background: sel.tc || sel.color || TEXT_COLORS[0] }} /></button>
+          </>)}
           {sel.kind === 'doodle' && (
             <button aria-label="Couleur du trait" onClick={() => patch(sel.id, { color: DOODLE_COLORS[(DOODLE_COLORS.indexOf(sel.color) + 1) % DOODLE_COLORS.length] })}><Paintbrush size={16} style={{ color: sel.color === '#ffffff' ? '#999' : sel.color }} /></button>
+          )}
+          {sel.kind === 'deco' && (
+            <button aria-label="Couleur" onClick={() => patch(sel.id, { color: DECO_COLORS[(DECO_COLORS.indexOf(sel.color) + 1) % DECO_COLORS.length] })}><span className="dot" style={{ background: sel.color }} /></button>
           )}
           {(sel.kind === 'shape' || sel.kind === 'note') && (
             <button aria-label="Couleur de fond" onClick={() => patch(sel.id, { fill: SHAPE_FILLS[(SHAPE_FILLS.indexOf(sel.fill) + 1) % SHAPE_FILLS.length] })}><Paintbrush size={16} /></button>

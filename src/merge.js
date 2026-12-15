@@ -26,6 +26,10 @@ const byKey = (l = {}, r = {}, f) => {
   for (const [k, v] of Object.entries(l)) out[k] = k in r ? f(v, r[k]) : v;
   return out;
 };
+const mergeLists = (l, r) => {
+  if (!l && !r) return undefined;
+  return unionById(l, r).map((x) => { const o = (r || []).find((y) => y.id === x.id); return o && o !== x ? { ...x, items: unionById(x.items, o.items) } : x; });
+};
 export function syncMerge(local, remote) {
   const habits = unionById(local.habits, remote.habits).map((h) => {
     const o = (remote.habits || []).find((x) => x.id === h.id);
@@ -42,6 +46,9 @@ export function syncMerge(local, remote) {
     events: unionById(local.events, remote.events),
     custom: unionById(local.custom, remote.custom),
     habits,
+    lists: mergeLists(local.lists, remote.lists),
+    boards: unionById(local.boards, remote.boards),
+    notebook: unionById(local.notebook, remote.notebook),
     gDel: [...new Set([...(local.gDel || []), ...(remote.gDel || [])])],
     ...(local.budget || remote.budget ? { budget: { cats: local.budget?.cats || remote.budget?.cats, tx: unionById(local.budget?.tx, remote.budget?.tx) } } : {}),
   };

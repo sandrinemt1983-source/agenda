@@ -11,6 +11,8 @@ import { GOOGLE_CLIENT_ID } from './config.js';
 import { Avatar } from './avatar.jsx';
 import { DOODLES } from './doodles.js';
 import { Doodle, DOODLE_COLORS } from './items.jsx';
+import { Deco, DECOS, DECO_COLORS, decoItem } from './deco.jsx';
+import { BoardBar, boardsOf } from './boards.jsx';
 
 const fmtTime = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}h${pad(d.getMinutes())}`; };
 export const mondayOf = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
@@ -236,7 +238,8 @@ export function MonthRight({ ctx }) {
 // ---------------- VISION BOARD ----------------
 export function VisionPage({ ctx, side }) {
   const { db, setDb, addItem, readImage } = ctx;
-  const pk = `vision::${side}`;
+  const bid = boardsOf(db).some((b) => b.id === db.settings.visionCur) ? db.settings.visionCur : boardsOf(db)[0].id;
+  const pk = `vision:${bid}:${side}`;
   const file = useRef(null);
   const [style, setStyle] = useState('polaroid');
   const pick = (s) => { setStyle(s); file.current.click(); };
@@ -249,11 +252,13 @@ export function VisionPage({ ctx, side }) {
   return (
     <div className="pg-in vision-in">
       {side === 0 && <Head title="Vision Board" sub="Mes rêves, mes objectifs" />}
+      {side === 0 && <BoardBar ctx={ctx} />}
       <div className="vtools">
         <button onClick={() => pick('polaroid')}><ImageIcon size={14} /> Polaroïd</button>
         <button onClick={() => pick('washi')}><ImageIcon size={14} /> Washi</button>
         <button onClick={() => addItem(pk, { kind: 'goal', title: 'Nouvel objectif', progress: 0, w: 46 })}><Target size={14} /> Objectif</button>
         <button onClick={() => addItem(pk, { kind: 'note', text: 'Mon intention…', fill: '#fde2e4', w: 40 })}><StickyNote size={14} /> Note</button>
+        <button onClick={() => ctx.openDrawer('deco')}>📎 Trombones & washi</button>
         {side === 1 && (
           <select value={db.settings.visionBg} aria-label="Fond du vision board" onChange={(e) => setDb((x) => ({ ...x, settings: { ...x.settings, visionBg: e.target.value } }))}>
             <option value="liege">Fond liège</option><option value="points">Grille pointillée</option><option value="creme">Crème</option>
@@ -294,6 +299,7 @@ export function ShapesPage({ ctx, side }) {
       </div>
       <div className="stools">
         <span className="sl"><Sparkles size={13} /> Doodles</span>
+        <button onClick={() => addItem(pk, { kind: 'text', text: 'Mon texte', fs: 10, w: 40, color: '#2b2430' })}>T Texte</button>
         {DOODLES.map((d) => (
           <button key={d.id} className="doodle-btn" title={d.name} aria-label={d.name} onClick={() => addItem(pk, { kind: 'doodle', ref: d.id, color: DOODLE_COLORS[0], w: 30 })}>
             <Doodle id={d.id} color="currentColor" />
@@ -316,7 +322,7 @@ export function StickerLibrary({ ctx, compact, onPick, onPinMood, initialTab = '
   const { db, setDb, readImage } = ctx;
   const [tab, setTab] = useState(initialTab);
   const file = useRef(null);
-  const tabs = [...ALL_CATS.map((c) => ({ id: c.id, name: c.name })), { id: 'doodles', name: 'Doodles' }, { id: 'avatars', name: 'Avatars' }, { id: 'canva', name: 'Mes stickers Canva' }];
+  const tabs = [...ALL_CATS.map((c) => ({ id: c.id, name: c.name })), { id: 'deco', name: 'Trombones & Washi' }, { id: 'doodles', name: 'Doodles' }, { id: 'avatars', name: 'Avatars' }, { id: 'canva', name: 'Mes stickers Canva' }];
   const importPng = async (e) => {
     const files = [...(e.target.files || [])]; e.target.value = '';
     const added = [];
@@ -341,6 +347,12 @@ export function StickerLibrary({ ctx, compact, onPick, onPinMood, initialTab = '
             {onPinMood && !it.t && <button className="pin" aria-label={`Épingler ${it.l} en humeur du jour`} onClick={() => onPinMood(it.id)}>📌</button>}
           </div>
         ))}
+        {tab === 'deco' && DECOS.map((d) => (
+          <button key={d.id} className="lib-it deco-cell" title={d.name} aria-label={d.name} onClick={() => onPick(decoItem(d))}><Deco id={d.id} uid={'lib-' + d.id} /></button>
+        ))}
+        {tab === 'deco' && DECOS.filter((d) => d.id.startsWith('washi') || d.id.startsWith('trombone')).flatMap((d) => DECO_COLORS.filter((c) => c !== d.color).slice(0, 3).map((c) => (
+          <button key={d.id + c} className="lib-it deco-cell" title={d.name} aria-label={d.name} onClick={() => onPick(decoItem(d, c))}><Deco id={d.id} color={c} uid={'lib-' + d.id + c.slice(1)} /></button>
+        )))}
         {tab === 'doodles' && DOODLES.map((d) => DOODLE_COLORS.slice(0, 2).map((c) => (
           <button key={d.id + c} className="lib-it" title={d.name} onClick={() => onPick({ kind: 'doodle', ref: d.id, color: c, w: 30 })}><Doodle id={d.id} color={c} /></button>
         )))}

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
-  BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2, Cloud, RefreshCw, Type,
+  BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2, Cloud, RefreshCw, Type, Search, Bell,
 } from 'lucide-react';
 import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, homeDate, clampRange, holidayEvents } from './data.js';
 import { ymd, uid } from './ics.js';
@@ -11,6 +11,8 @@ const unionEvents = (synced, now, before) => { const old = new Set(before.map((e
 import { idbGet, idbSet, persist } from './store.js';
 import { strokesToText } from './hw.js';
 import { BudgetLeft, BudgetRight } from './budget.jsx';
+import { ListsLeft, ListsRight, SearchModal, useReminders } from './extras.jsx';
+import { NotesPage, notebookOf, boardsOf } from './boards.jsx';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
 import { InkLayer } from './ink.jsx';
 import { PlacedLayer } from './items.jsx';
@@ -208,6 +210,8 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState('');
   const [fileModal, setFileModal] = useState(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [listSel, setListSel] = useState(null);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [gs, setGs] = useState({ busy: false, step: '', q: null }); // synchro Google
   const dbRef = useRef(null);
   const [full, setFull] = useState(null); // null | 'native' | 'immersif'
@@ -310,10 +314,20 @@ export default function App() {
   pageH = Math.max(300, Math.floor(pageH)); pageW = Math.floor(pageH * AR);
 
   const dated = ['day', 'week', 'month'].includes(view);
-  const period = view === 'day' ? ymd(date) : view === 'week' ? ymd(mondayOf(date)) : view === 'month' ? `${date.getFullYear()}-${date.getMonth() + 1}` : '';
+  const notebook = notebookOf(db);
+  const noteI = Math.max(0, notebook.findIndex((n) => n.id === s.noteCur));
+  const boardId = boardsOf(db).some((b) => b.id === s.visionCur) ? s.visionCur : boardsOf(db)[0].id;
+  const period = view === 'day' ? ymd(date) : view === 'week' ? ymd(mondayOf(date)) : view === 'month' ? `${date.getFullYear()}-${date.getMonth() + 1}`
+    : view === 'vision' ? boardId : view === 'notes' ? notebook[noteI].id : '';
   const pk = (side) => `${view}:${period}:${side}`;
 
   const step = (dir) => {
+    if (view === 'notes') {
+      const j = noteI + dir;
+      if (j < 0 || j >= notebook.length) { toast(dir > 0 ? 'Dernière page : touchez « Nouvelle page » pour en ajouter' : 'Première page de notes'); return false; }
+      setS({ noteCur: notebook[j].id }); setSelected(null); setAnim(dir > 0 ? 'in-r' : 'in-l');
+      return true;
+    }
     const d = new Date(date);
     if (view === 'day') d.setDate(d.getDate() + dir);
     else if (view === 'week') d.setDate(d.getDate() + 7 * dir);
@@ -324,10 +338,11 @@ export default function App() {
     setAnim(dir > 0 ? 'in-r' : 'in-l');
     return true;
   };
+  const paged = dated || view === 'notes';
   const turn = (dir) => {
-    if (dual) { if (dated) step(dir); return; }
-    if (dir > 0) { if (idx === 0) { setIdx(1); setAnim('in-r'); } else if (dated && step(1)) setIdx(0); }
-    else { if (idx === 1) { setIdx(0); setAnim('in-l'); } else if (dated && step(-1)) setIdx(1); }
+    if (dual) { if (paged) step(dir); return; }
+    if (dir > 0) { if (idx === 0) { setIdx(1); setAnim('in-r'); } else if (paged && step(1)) setIdx(0); }
+    else { if (idx === 1) { setIdx(0); setAnim('in-l'); } else if (paged && step(-1)) setIdx(1); }
   };
   const go = (v, d) => { setView(v); if (d) setDate(clampRange(new Date(d))); setIdx(0); setSelected(null); setAnim('in-r'); };
 
@@ -406,12 +421,13 @@ export default function App() {
     db, setDb, date, setDay, setPlaced, addItem, go, nav: step, readImage, saveFile, toast, dual,
     openDrawer: (tab, pin) => setDrawer({ tab, pin }),
     resetDemo: () => setConfirmReset(true),
-    gs, gSync, gOn,
+    gs, gSync, gOn, listSel, setListSel, setS,
   };
+  useReminders(db);
 
   const PAGES = {
     day: [DayLeft, DayRight], week: [WeekLeft, WeekRight], month: [MonthLeft, MonthRight],
-    vision: [VisionPage, VisionPage], shapes: [ShapesPage, ShapesPage], stickers: [StickersLeft, AvatarMaker], sync: [SyncLeft, SyncRight], budget: [BudgetLeft, BudgetRight],
+    vision: [VisionPage, VisionPage], shapes: [ShapesPage, ShapesPage], stickers: [StickersLeft, AvatarMaker], sync: [SyncLeft, SyncRight], budget: [BudgetLeft, BudgetRight], lists: [ListsLeft, ListsRight], notes: [NotesPage, NotesPage],
   }[view];
 
   // Balayage (mode tactile, page unique ou double)
@@ -489,7 +505,7 @@ export default function App() {
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
   });
 
-  const visionBg = view === 'vision' ? ' vbg-' + (s.visionBg || 'liege') : '';
+  const visionBg = view === 'vision' ? ' vbg-' + (s.visionBg || 'liege') : view === 'notes' ? ' paper-' + (notebook[noteI].paper || 'lignes') : '';
   const renderPage = (side) => {
     const P = PAGES[side];
     const key = pk(side);
@@ -546,9 +562,10 @@ export default function App() {
           </>
         )}
         <span className="grow" />
-        <button className="tb" onClick={() => go(view === 'sync' || view === 'vision' || view === 'shapes' || view === 'stickers' ? 'day' : view, homeDate())} title="Aujourd'hui"><CalendarHeart size={17} /><span>Aujourd'hui</span></button>
+        <button className="tb" onClick={() => go(dated || view === 'budget' ? view : 'day', homeDate())} title="Aujourd'hui"><CalendarHeart size={17} /><span>Aujourd'hui</span></button>
         {gOn && <button className="tb" onClick={() => gSync()} disabled={gs.busy} title="Synchroniser avec Google">{gs.busy ? <RefreshCw size={17} className="spin" /> : <Cloud size={17} />}<span>Synchro</span></button>}
         <button className="tb" onClick={() => setDrawer({ tab: 'energie', pin: false })} title="Stickers"><Sticker size={17} /><span>Stickers</span></button>
+        <button className="tb" onClick={() => setSearchOpen(true)} title="Rechercher"><Search size={17} /><span>Chercher</span></button>
         <button className="tb" onClick={() => setSettings(true)} title="Personnaliser"><Palette size={17} /><span>Style</span></button>
         <button className="tb" onClick={toggleFull} title={full ? 'Quitter le plein écran' : 'Plein écran'}>{full ? <Minimize2 size={17} /> : <Maximize2 size={17} />}<span>{full ? 'Réduire' : 'Plein écran'}</span></button>
       </header>
@@ -613,6 +630,20 @@ export default function App() {
               ))}
             </div>
             <label className="row"><span>Titre</span><input value={s.title} onChange={(e) => setS({ title: e.target.value })} /></label>
+            <div className="sec"><Bell size={14} /> Rappels de rendez-vous</div>
+            <div className="opts2">
+              {[[0, 'Aucun'], [10, '10 min avant'], [30, '30 min avant'], [60, '1 h avant']].map(([m, l]) => (
+                <button key={m} className={(s.remind || 0) === m ? 'on' : ''} onClick={async () => {
+                  if (m && 'Notification' in window && Notification.permission !== 'granted') {
+                    const p = await Notification.requestPermission();
+                    if (p !== 'granted') { toast('Notifications refusées : autorisez-les dans les réglages du navigateur'); return; }
+                  }
+                  if (m && !('Notification' in window)) { toast('Notifications non disponibles ici (sur iPhone : installez l\'appli sur l\'écran d\'accueil)'); return; }
+                  setS({ remind: m }); if (m) toast('Rappels activés ✓');
+                }}>{l}</button>
+              ))}
+            </div>
+            <p className="help">Les rappels s'affichent quand l'appli est ouverte ou en arrière-plan. Pour être prévenue à coup sûr, appareil éteint compris, synchronisez avec Google Agenda : il envoie aussi ses propres rappels.</p>
             <div className="sec">Police d'écriture</div>
             <div className="opts2">
               {Object.entries(FONTS).map(([id, f]) => <button key={id} className={s.font === id ? 'on' : ''} style={{ fontFamily: f.css, fontSize: 18 * f.scale }} onClick={() => setS({ font: id })}>{f.name}</button>)}
@@ -691,6 +722,7 @@ export default function App() {
         </div>
       )}
 
+      {searchOpen && <SearchModal ctx={ctx} onClose={() => setSearchOpen(false)} />}
       {toastMsg && <div className="toast" role="status">{toastMsg}</div>}
     </div>
   );
