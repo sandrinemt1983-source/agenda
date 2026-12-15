@@ -254,7 +254,7 @@ export default function App() {
   // Plein écran natif (tablette Android) ; sinon mode immersif sans barre (iPhone)
   const toggleFull = async () => {
     if (full) {
-      setFull(null);
+      setFull(null); setS({ autoFull: false }); // l'utilisatrice a choisi de quitter : on ne relance plus tout seul
       try { if (document.fullscreenElement) await document.exitFullscreen(); else if (document.webkitFullscreenElement) document.webkitExitFullscreen(); } catch { /* */ }
       return;
     }
@@ -265,6 +265,26 @@ export default function App() {
     } catch { /* refusé : mode immersif */ }
     setFull('immersif');
   };
+  // Téléphone Android ouvert dans Chrome (pas encore installé en plein écran) : plein écran au premier toucher,
+  // et de nouveau au retour dans l'appli (Android le quitte quand on change d'appli)
+  useEffect(() => {
+    const el = document.documentElement;
+    if (!/Android/i.test(navigator.userAgent) || Math.min(screen.width, screen.height) > 600 || !el.requestFullscreen) return undefined;
+    if (matchMedia('(display-mode: fullscreen)').matches || db.settings.autoFull === false) return undefined;
+    const go = () => {
+      if (document.fullscreenElement || db.settings.autoFull === false) return;
+      el.requestFullscreen({ navigationUI: 'hide' }).then(() => setFull('native')).catch(() => {});
+    };
+    document.addEventListener('pointerup', go);
+    return () => document.removeEventListener('pointerup', go);
+  }, [db.settings.autoFull]);
+  // iPhone dans Safari : le vrai plein écran passe par « Sur l'écran d'accueil » (une seule fois)
+  useEffect(() => {
+    const ios = /iPhone|iPod/.test(navigator.userAgent);
+    if (!ios || navigator.standalone || localStorage.getItem('agenda-digital-ios-hint')) return;
+    localStorage.setItem('agenda-digital-ios-hint', '1');
+    setTimeout(() => toast('📲 Plein écran : bouton Partager ⬆️ › « Sur l\'écran d\'accueil », puis ouvre l\'agenda depuis son icône'), 1500);
+  }, []);
   const history = useRef([]);
   const lastPage = useRef(null);
   const area = useRef(null);
@@ -356,7 +376,7 @@ export default function App() {
   // vérifie toutes les 45 s s'il y a du nouveau depuis l'autre appareil (requête légère si rien n'a changé)
   useEffect(() => { const i = setInterval(() => { if (document.visibilityState === 'visible') autoRef.current(); }, 45e3); return () => clearInterval(i); }, []);
   const [hwTarget, setHwTarget] = useHandwritePad(db.settings.hwFields !== false);
-  const toast = useCallback((m) => { setToastMsg(m); clearTimeout(toast.t); toast.t = setTimeout(() => setToastMsg(''), 2400); }, []);
+  const toast = useCallback((m) => { setToastMsg(m); clearTimeout(toast.t); toast.t = setTimeout(() => setToastMsg(''), Math.max(2400, String(m).length * 55)); }, []);
   const saveFile = useSaveFile(setFileModal, toast);
 
   // Sauvegarde automatique

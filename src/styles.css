@@ -845,7 +845,7 @@ a.ib { text-decoration: none; display: grid; place-items: center; }
 .phonenav button.on { background: #f6e3e7; color: #8a4b55; }
 :root[data-theme=dark] .phonenav { background: rgba(35,30,32,.95); border-color: #3b3236; }
 :root[data-theme=dark] .phonenav button { color: #d8c9cf; } :root[data-theme=dark] .phonenav button.on { background: #3b3236; color: #f3c9d0; }
-.app.immersif .phonenav { display: none; }
+.app:has(.phonenav) { padding-bottom: 0; }
 .pager .pz { width: auto; padding: 0 12px; gap: 6px; display: inline-flex; align-items: center; font: 600 12px 'Inter'; }
 .pager .pz.on { background: #8a4b55; color: #fff; }
 .nav-sheet .nav-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 10px; }
