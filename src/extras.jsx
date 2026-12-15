@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { expandOn } from './recur.js';
 import { Plus, Trash2, Check, RotateCcw, Search, X } from 'lucide-react';
 import { uid, parseYmd } from './ics.js';
 import { MONTHS_LONG } from './data.js';
@@ -156,7 +157,10 @@ export function useReminders(db) {
     const sent = JSON.parse(localStorage.getItem('agenda-digital-rappels') || '{}');
     const tick = async () => {
       const now = Date.now();
-      for (const e of db.events || []) {
+      // rendez-vous récurrents : leurs occurrences des 8 prochains jours
+      const t0 = new Date(); t0.setHours(0, 0, 0, 0);
+      const occ = []; for (let i = 0; i < 8; i++) { const d = new Date(t0); d.setDate(d.getDate() + i); occ.push(...expandOn((db.events || []).filter((x) => x.rrule), d)); }
+      for (const e of [...(db.events || []).filter((x) => !x.rrule), ...occ]) {
         if (String(e.id).startsWith('ferie-')) continue;
         const m = e.remind != null && e.remind !== '' ? +e.remind : mins; // rappel propre au rendez-vous, sinon celui des réglages
         if (!m && m !== 0) continue; if (e.allDay && e.remind == null) continue;

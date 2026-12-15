@@ -3,6 +3,7 @@ import { X, Plus, Trash2, Play, Pause, Square, SkipForward, Bookmark, ChevronDow
 import { MONTHS_LONG, DAYS_SHORT, DAYS_LONG, TABS, YEARS } from './data.js';
 import { uid, ymd, pad, parseYmd } from './ics.js';
 import { BY_ID } from './items.jsx';
+import { RRULES, rruleLabel } from './recur.js';
 
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const mondayOf = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
@@ -38,7 +39,7 @@ export const quoteOf = (date) => {
   return QUOTES[(n + date.getFullYear() * 7) % QUOTES.length];
 };
 export function QuoteOfDay({ ctx }) {
-  if (ctx.db.settings.quote === false) return null;
+  if (ctx.db.settings.quote === false || subsOn(ctx.db, ymd(ctx.date)).length) return null;
   return <div className="qotd">« {quoteOf(ctx.date)} »</div>;
 }
 
@@ -87,7 +88,6 @@ export function WeekStrip({ ctx, eventsOn, extraEvents }) {
   return (
     <div className={'wstrip' + (open ? ' open' : '')}>
       <div className="ws-row">
-        <span className="ws-t">Cette semaine</span>
         {days.map(({ d, k, evs, left }, i) => (
           <button key={k} className={'ws-d' + (k === cur ? ' cur' : '') + (k === today ? ' today' : '')} onClick={() => go('day', d)} title={`${evs.length} rendez-vous · ${left} tâche(s) à faire`}>
             <i>{DAYS_SHORT[i]}</i><b>{d.getDate()}</b>
@@ -123,7 +123,7 @@ export function subsOn(db, k) {
 export function SubChips({ db, date }) {
   const subs = subsOn(db, ymd(date));
   if (!subs.length) return null;
-  return <div className="cd-chips">{subs.map((s) => <span key={s.id} className="cd-chip sub">💳 {s.name} · {eur(s.amount)} prélevé</span>)}</div>;
+  return <div className="sub-line">{subs.map((s) => `💳 ${s.name} ${eur(s.amount)}`).join(' · ')} prélevé</div>;
 }
 export function Subs({ ctx }) {
   const { db, setDb, toast } = ctx;
@@ -587,7 +587,7 @@ export function EvPromptCard({ ctx, evRef, onOpen, onClose }) {
   return (
     <div className="evcard" onPointerDown={(x) => x.stopPropagation()}>
       <span className="ec-t">📅 <b>{e.title}</b> · {e.allDay ? 'journée' : hhmm(e.start)}</span>
-      <button className="pri" onClick={onOpen}>Agenda, rappel, adresse…</button>
+      <button className="pri" onClick={onOpen}>Agenda, rappel, répéter…</button>
       <button className="ib" onClick={onClose} aria-label="Plus tard"><X size={15} /></button>
     </div>
   );
@@ -613,7 +613,7 @@ export function EventSheet({ ctx, evRef, onClose }) {
     <div className="modal" onPointerDown={(x) => x.target === x.currentTarget && done()}>
       <div className="sheet small evsheet">
         <div className="dh"><b>📅 {e.title}</b><button onClick={done} aria-label="Fermer"><X size={18} /></button></div>
-        <p className="help">{DAYS_LONG[(new Date(e.start).getDay() + 6) % 7]} {new Date(e.start).getDate()} {MONTHS_LONG[new Date(e.start).getMonth()].toLowerCase()} · {hhmm(e.start)} – {hhmm(e.end || e.start)}</p>
+        <p className="help">{DAYS_LONG[(new Date(e.start).getDay() + 6) % 7]} {new Date(e.start).getDate()} {MONTHS_LONG[new Date(e.start).getMonth()].toLowerCase()} · {hhmm(e.start)} – {hhmm(e.end || e.start)}{e.rrule ? ` · 🔁 ${rruleLabel(e.rrule, e.start).toLowerCase()}` : ''}</p>
         <div className="sec">Agenda</div>
         <div className="es-chips">
           {calsOf(db).map((c) => <button key={c.id} className={e.ecal === c.id ? 'on' : ''} style={{ '--c': c.color }} onClick={() => { set({ ecal: e.ecal === c.id ? '' : c.id }); setS({ lastCal: c.id }); }}><i />{c.name}</button>)}
@@ -624,6 +624,10 @@ export function EventSheet({ ctx, evRef, onClose }) {
           <select value={QUICK_R.some(([v]) => v === rem) ? '' : rem} onChange={(x) => x.target.value && set({ remind: +x.target.value })} aria-label="Autre rappel">
             <option value="">Autre…</option>{REMINDS.filter(([v]) => v && !QUICK_R.some(([q]) => q === v)).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
+        </div>
+        <div className="sec">🔁 Répéter</div>
+        <div className="es-chips">
+          {RRULES.map(([v, l]) => <button key={v} className={(e.rrule || '') === v ? 'on' : ''} onClick={() => set({ rrule: v })}>{v === 'FREQ=WEEKLY' ? `Chaque ${DAYS_LONG[(new Date(e.start).getDay() + 6) % 7].toLowerCase()}` : v === 'FREQ=MONTHLY' ? `Le ${new Date(e.start).getDate()} du mois` : l}</button>)}
         </div>
         <div className="sec">Durée</div>
         <div className="es-chips">

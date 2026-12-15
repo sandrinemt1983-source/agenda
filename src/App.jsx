@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Redo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2, Cloud, RefreshCw, Type, Search, Bell,
-  Target, Printer, Sun, Moon, PenLine, LayoutTemplate, BookMarked,
+  Target, Printer, Sun, Moon, PenLine, LayoutTemplate, BookMarked, Menu,
 } from 'lucide-react';
 import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, homeDate, clampRange, holidayEvents } from './data.js';
 import { ymd, uid } from './ics.js';
@@ -46,6 +46,7 @@ const load = () => {
   return seed();
 };
 
+const DW = 504, DH = 700; // format de référence d'une page
 const PEN_COLORS = ['#2b2430', '#5b6fb5', '#c25b6e', '#4f8a6a', '#d18b3c', '#8a63c9'];
 const HL_COLORS = ['#ffe17a', '#ffb3c7', '#b8e6c4', '#b9d7ff', '#e0c4ff', '#ffd0a6'];
 const TOOLS = [
@@ -235,6 +236,7 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [progOpen, setProgOpen] = useState(false);
   const [tplOpen, setTplOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
   const [mCover, setMCover] = useState(false);
   const [pomo, setPomo, startPomo] = usePomodoro();
@@ -365,14 +367,18 @@ export default function App() {
   // Mise en page : double page en paysage large, sinon page unique
   const dual = box.w > box.h && box.w >= 760;
   const TAB_H = 38, SIDE_W = dual ? 40 : 30, SPINE = dual ? 34 : 0;
-  let pageH, pageW, AR = 0.72;
+  // Les pages ont TOUJOURS le même format et la même mise en page (celle de la tablette, 504 × 700),
+  // simplement mises à l'échelle de l'écran : l'écriture et les stickers restent exactement à leur place
+  // sur la tablette, l'iPhone et l'ordinateur.
+  const AR = DW / DH, narrow = !dual && box.w < 520;
+  let pageH;
   if (dual) { pageH = Math.min(box.h - TAB_H - 10, (box.w - SIDE_W - SPINE - 16) / 2 / AR); }
   else {
-    const aw = box.w - SIDE_W - 22, ah = box.h - TAB_H - 50;
-    AR = Math.max(0.52, Math.min(0.72, aw / ah));
+    const aw = box.w - SIDE_W - (narrow ? 8 : 22), ah = box.h - TAB_H - (narrow ? 44 : 50);
     pageH = Math.min(ah, aw / AR);
   }
-  pageH = Math.max(300, Math.floor(pageH)); pageW = Math.floor(pageH * AR);
+  pageH = Math.max(240, Math.floor(pageH)); const pageW = Math.floor(pageH * AR);
+  const pk_ = pageH / DH; // échelle d'affichage
 
   const dated = ['day', 'week', 'month'].includes(view);
   const notebook = notebookOf(db);
@@ -429,7 +435,7 @@ export default function App() {
       const hit = (db.placed[key] || []).filter((it) => {
         if (it.kind !== 'text') return false;
         const lines = (it.text.match(/\n/g) || []).length + 1;
-        const hw = it.w / 2 + 1, hh = (((lines * 1.2 * (it.fs || 8)) / 100) * (it.w / 100) * pageW) / pageH * 50 + 1;
+        const hw = it.w / 2 + 1, hh = (((lines * 1.2 * (it.fs || 8)) / 100) * (it.w / 100) * DW) / DH * 50 + 1;
         return st.points.some(([px, py]) => Math.abs(px * 100 - it.x) < hw && Math.abs(py * 100 - it.y) < hh);
       });
       if (hit.length) {
@@ -483,7 +489,7 @@ export default function App() {
       }
       for (const [f, sts] of groups) {
         try {
-          const r = await strokesToText(sts, pageW, pageH);
+          const r = await strokesToText(sts, DW, DH);
           const text = (f.tagName === 'TEXTAREA' ? r.text : r.text.replace(/\n/g, ' ')).trim(); if (!text) continue;
           fillField(f, text);
           const used = new Set(sts);
@@ -505,7 +511,7 @@ export default function App() {
     const mine = pendingInk.current.filter((p) => p.key === key).map((p) => p.st);
     setHwBusy(true);
     try {
-      const r = await strokesToText(mine, pageW, pageH);
+      const r = await strokesToText(mine, DW, DH);
       const used = new Set(r.used);
       setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).filter((st) => !used.has(st)) } }));
       pendingInk.current = pendingInk.current.filter((p) => !used.has(p.st));
@@ -513,7 +519,7 @@ export default function App() {
       // Le texte commence exactement là où l'écriture commençait, sans sortir de la page
       const left = Math.max(0.5, r.x0 * 100 - 0.5);
       const w = Math.max(12, Math.min(99.5 - left, (r.x1 - r.x0) * 100 + 3));
-      const fs = Math.max(3, Math.min(30, ((r.lineH * pageH * 0.72) / ((w / 100) * pageW)) * 100));
+      const fs = Math.max(3, Math.min(30, ((r.lineH * DH * 0.72) / ((w / 100) * DW)) * 100));
       const item = { id: uid(), kind: 'text', text: r.text, x: left + w / 2, y: ((r.y0 + r.y1) / 2) * 100, w, rot: 0, fs, color: r.used[0].color };
       setPlaced(key, (cur) => [...cur, item]);
       history.current.push({ hw: true, key, strokes: r.used, itemId: item.id });
@@ -594,8 +600,16 @@ export default function App() {
     g.pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); zRebase();
     if (g.pts.size === 2) sw.current = null;
     if (g.pts.size === 1) {
-      const now = Date.now();
-      if (now - g.tap < 300 && zoomRef.current.s > 1) { setZoom({ s: 1, x: 0, y: 0 }); g.tap = 0; } else g.tap = now;
+      // double-tap : zoom ×2,2 à l'endroit touché (pratique sur téléphone), double-tap encore = taille normale
+      const now = Date.now(), near = g.tapAt && Math.hypot(e.clientX - g.tapAt[0], e.clientY - g.tapAt[1]) < 40;
+      if (now - g.tap < 320 && near) {
+        if (zoomRef.current.s > 1) setZoom({ s: 1, x: 0, y: 0 });
+        else if (!e.target.closest('input,textarea,button,select,a,label,.item,.itemtools')) {
+          const r = bookRef.current.getBoundingClientRect(), k = 2.2;
+          setZoom({ s: k, x: -(k - 1) * (e.clientX - r.left), y: -(k - 1) * (e.clientY - r.top) });
+        }
+        g.tap = 0;
+      } else { g.tap = now; g.tapAt = [e.clientX, e.clientY]; }
     }
   };
   const zMove = (e) => {
@@ -677,16 +691,18 @@ export default function App() {
     const P = PAGES[side];
     const key = pk(side);
     return (
+      <div key={key} className="pbox" style={{ width: pageW, height: pageH }}><div className="pscale" style={{ width: DW, height: DH, transform: `scale(${pk_})` }}>
       <div key={key + anim} className={'page ' + (side === 0 ? 'left' : 'right') + visionBg + (s.paper && view !== 'vision' ? ' tex-' + s.paper : '') + (dual ? ' dualp ' : ' single ') + anim}
-        style={{ width: pageW, height: pageH }} data-key={key}
+        style={{ width: DW, height: DH }} data-key={key}
         onPointerDown={(e) => { lastPage.current = key; if (!e.target.closest('.item,.itemtools')) setSelected(null); }}>
         {bmHere && (side === 1 || !dual) && <div className="ribbon" style={{ background: bmHere.color }} title={bmHere.name || 'Marque-page'} />}
         <div className="content"><P ctx={ctx} side={side} /></div>
         <PlacedLayer items={db.placed[key] || []} interactive={mode === 'touch'} selected={selected} setSelected={setSelected}
           onChange={(arr) => setPlaced(key, arr)} onPin={view === 'day' ? pinMood : null} />
         <InkLayer strokes={db.ink[key]} active={mode === 'pen'} pen={pen} allowFinger={allowFinger} onCommit={(st) => commitStroke(key, st)} onStart={() => clearTimeout(fieldTimer.current)} />
-        {!dual && <div className="holes">{Array.from({ length: Math.floor(pageH / 26) }, (_, i) => <i key={i} />)}</div>}
+        {!dual && <div className="holes">{Array.from({ length: Math.floor(DH / 26) }, (_, i) => <i key={i} />)}</div>}
       </div>
+      </div></div>
     );
   };
 
@@ -737,14 +753,15 @@ export default function App() {
         <button className="tb" onClick={() => go(dated || view === 'budget' ? view : 'day', homeDate())} title="Aujourd'hui"><CalendarHeart size={17} /><span>Aujourd'hui</span></button>
         {gOn && <button className={'tb' + (!hasToken() && !gs.busy ? ' stale' : '')} onClick={() => gSync()} disabled={gs.busy} title={hasToken() ? 'Synchronisé automatiquement · toucher pour synchroniser maintenant' : 'Toucher pour reconnecter Google : la synchro repart toute seule pendant 1 h'}>{gs.busy ? <RefreshCw size={17} className="spin" /> : <Cloud size={17} />}<span>Synchro</span></button>}
         <button className="tb" onClick={() => setDrawer({ tab: 'energie', pin: false })} title="Stickers"><Sticker size={17} /><span>Stickers</span></button>
-        <button className="tb" onClick={() => setTocOpen(true)} title="Sommaire et marque-pages"><BookMarked size={17} /><span>Sommaire</span></button>
-        <button className="tb" onClick={() => setTplOpen(true)} title="Modèles de page"><LayoutTemplate size={17} /><span>Modèles</span></button>
-        <button className="tb" onClick={() => setProgOpen(true)} title="Avancement de mes objectifs"><Target size={17} /><span>Objectifs</span></button>
-        <button className="tb" onClick={() => setSearchOpen(true)} title="Rechercher"><Search size={17} /><span>Chercher</span></button>
-        <button className="tb" onClick={() => { setSelected(null); setDrawer(null); setTimeout(() => window.print(), 50); }} title="Imprimer ou enregistrer en PDF les pages affichées"><Printer size={17} /><span>PDF</span></button>
-        <button className="tb" onClick={() => setS({ dark: !s0.dark })} title={s0.dark ? 'Mode clair' : 'Mode sombre'}>{s0.dark ? <Sun size={17} /> : <Moon size={17} />}</button>
-        <button className="tb" onClick={() => setSettings(true)} title="Personnaliser"><Palette size={17} /><span>Style</span></button>
-        <button className="tb" onClick={toggleFull} title={full ? 'Quitter le plein écran' : 'Plein écran'}>{full ? <Minimize2 size={17} /> : <Maximize2 size={17} />}<span>{full ? 'Réduire' : 'Plein écran'}</span></button>
+        <button className="tb only-narrow" onClick={() => setMoreOpen(true)} title="Plus d'options" aria-label="Plus d'options"><Menu size={18} /></button>
+        <button className="tb opt" onClick={() => setTocOpen(true)} title="Sommaire et marque-pages"><BookMarked size={17} /><span>Sommaire</span></button>
+        <button className="tb opt" onClick={() => setTplOpen(true)} title="Modèles de page"><LayoutTemplate size={17} /><span>Modèles</span></button>
+        <button className="tb opt" onClick={() => setProgOpen(true)} title="Avancement de mes objectifs"><Target size={17} /><span>Objectifs</span></button>
+        <button className="tb opt" onClick={() => setSearchOpen(true)} title="Rechercher"><Search size={17} /><span>Chercher</span></button>
+        <button className="tb opt" onClick={() => { setSelected(null); setDrawer(null); setTimeout(() => window.print(), 50); }} title="Imprimer ou enregistrer en PDF les pages affichées"><Printer size={17} /><span>PDF</span></button>
+        <button className="tb opt" onClick={() => setS({ dark: !s0.dark })} title={s0.dark ? 'Mode clair' : 'Mode sombre'}>{s0.dark ? <Sun size={17} /> : <Moon size={17} />}</button>
+        <button className="tb opt" onClick={() => setSettings(true)} title="Personnaliser"><Palette size={17} /><span>Style</span></button>
+        <button className="tb opt" onClick={toggleFull} title={full ? 'Quitter le plein écran' : 'Plein écran'}>{full ? <Minimize2 size={17} /> : <Maximize2 size={17} />}<span>{full ? 'Réduire' : 'Plein écran'}</span></button>
       </header>
       {full === 'immersif' && (
         <div className="fab">
@@ -755,15 +772,15 @@ export default function App() {
         </div>
       )}
 
-      <main ref={area} className={'desk' + (zoom.s > 1 ? ' zoomed' : '')} onPointerDown={swDown} onPointerUp={swUp} onPointerMove={zMove} onPointerCancel={zUp} onTouchStart={tStart} onTouchMove={tMove} onTouchEnd={tEnd}>
-        <div ref={bookRef} className="book" style={{ width: dual ? pageW * 2 + SPINE + SIDE_W : pageW + SIDE_W + 14, transform: zoom.s > 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : undefined, transformOrigin: '0 0' }}>
+      <main ref={area} className={'desk' + (zoom.s > 1 ? ' zoomed' : '') + (narrow ? ' narrow' : '')} onPointerDown={swDown} onPointerUp={swUp} onPointerMove={zMove} onPointerCancel={zUp} onTouchStart={tStart} onTouchMove={tMove} onTouchEnd={tEnd}>
+        <div ref={bookRef} className={'book' + (narrow ? ' narrow' : '')} style={{ width: dual ? pageW * 2 + SPINE + SIDE_W : pageW + SIDE_W + (narrow ? 0 : 14), transform: zoom.s > 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : undefined, transformOrigin: '0 0' }}>
           <nav className="toptabs scroll" style={{ height: TAB_H }}>
             {TABS.map((t) => (
               <button key={t.id} className={(view === t.id ? 'on' : '') + (s0.tabDeco !== false ? ' tdeco tp' + (TABS.indexOf(t) % 4) : '')} style={{ background: t.color }} onClick={() => go(t.id)}>{s0.tabDeco !== false && <span className="ti">{t.ic}</span>}{t.label}</button>
             ))}
           </nav>
           <div className="spread">
-            {!dual && <Spiral n={Math.floor(pageH / 26)} />}
+            {!dual && !narrow && <Spiral n={Math.floor(pageH / 26)} />}
             {dual ? <>{renderPage(0)}<div className="spine" style={{ width: SPINE, height: pageH }}><Spiral n={Math.floor(pageH / 26)} /></div>{renderPage(1)}</> : renderPage(idx)}
             <nav className="sidetabs" style={{ height: pageH, width: SIDE_W }}>
               {YEARS.map((y) => (
@@ -933,6 +950,24 @@ export default function App() {
 
       {searchOpen && <SearchModal ctx={ctx} onClose={() => setSearchOpen(false)} />}
       {progOpen && <ProgressModal ctx={ctx} onClose={() => setProgOpen(false)} />}
+      {moreOpen && (
+        <div className="modal" onPointerDown={(e) => e.target === e.currentTarget && setMoreOpen(false)}>
+          <div className="sheet small more-sheet">
+            <div className="dh"><b>Plus d'options</b><button onClick={() => setMoreOpen(false)} aria-label="Fermer"><X size={18} /></button></div>
+            {[
+              [BookMarked, 'Sommaire & marque-pages', () => setTocOpen(true)],
+              [LayoutTemplate, 'Modèles de page', () => setTplOpen(true)],
+              [Target, 'Mes objectifs', () => setProgOpen(true)],
+              [Search, 'Chercher', () => setSearchOpen(true)],
+              [s0.dark ? Sun : Moon, s0.dark ? 'Mode clair' : 'Mode sombre', () => setS({ dark: !s0.dark })],
+              [Palette, 'Personnaliser (style, papier, couverture…)', () => setSettings(true)],
+              [Printer, 'Imprimer / PDF', () => { setSelected(null); setTimeout(() => window.print(), 80); }],
+              [full ? Minimize2 : Maximize2, full ? 'Quitter le plein écran' : 'Plein écran', toggleFull],
+            ].map(([I, l, f]) => <button key={l} className="more-it" onClick={() => { setMoreOpen(false); f(); }}><I size={18} /> {l}</button>)}
+            <p className="help">Astuce : touchez deux fois la page pour zoomer (et deux fois encore pour revenir), pincez pour ajuster.</p>
+          </div>
+        </div>
+      )}
       {evCard && !evSheet && <EvPromptCard ctx={ctx} evRef={evCard} onOpen={() => { setEvSheet(evCard); setEvCard(null); }} onClose={() => setEvCard(null)} />}
       {evSheet && <EventSheet ctx={ctx} evRef={evSheet} onClose={closeEvSheet} />}
       {pomo && <Pomodoro p={pomo} set={setPomo} setDb={setDb} toast={toast} />}

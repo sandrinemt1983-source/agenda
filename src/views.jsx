@@ -17,6 +17,7 @@ import { BoardBar, boardsOf } from './boards.jsx';
 import { Pct, MonthGoals, monthGoalItems } from './progress.jsx';
 import { extraEvents, CountdownChips } from './suivis.jsx';
 import { clearSchedSource } from './schedsync.js';
+import { expandOn, RRULES, rruleLabel } from './recur.js';
 import { shownEvents, evColor, CalFilter, CalManager, calsOf, REMINDS, remindLabel, EvLinks, mapsLink, isUrl, QuoteOfDay, recurOn, recurLabel, FREQS, moveTodos, WeekStrip, SubChips, stickerSpec, resolveSpec, pushRecent, toggleFav, specKey } from './plus.jsx';
 import { ItemBody } from './items.jsx';
 
@@ -28,7 +29,7 @@ const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); r
 
 export function eventsOn(events, key) {
   const day = parseYmd(key), next = addDays(day, 1);
-  return events
+  return expandOn(events, day)
     .filter((e) => { const s = new Date(e.start), en = new Date(e.end || e.start); return e.allDay ? (s < next && en > day) : (s >= day && s < next); })
     .sort((a, b) => new Date(a.start) - new Date(b.start));
 }
@@ -62,17 +63,19 @@ export function DayLeft({ ctx }) {
         <button className="mood-slot" onClick={() => openDrawer('energie', true)} aria-label="Choisir l'humeur du jour">
           {mood ? <MoodSticker m={mood} /> : <span className="ph"><Smile size={16} /> Humeur du jour</span>}
         </button>
-        <div className="weather">
-          {WEATHER.map((w) => (
-            <button key={w.id} className={d.weather === w.id ? 'on' : ''} title={w.l} aria-label={w.l} onClick={() => setDay(k, { weather: d.weather === w.id ? null : w.id })}>{w.e}</button>
-          ))}
+        {/* météo + citation/prélèvement dans la même hauteur que l'humeur : rien ne bouge plus bas (l'écriture reste en place) */}
+        <div className="wcol">
+          <div className="weather">
+            {WEATHER.map((w) => (
+              <button key={w.id} className={d.weather === w.id ? 'on' : ''} title={w.l} aria-label={w.l} onClick={() => setDay(k, { weather: d.weather === w.id ? null : w.id })}>{w.e}</button>
+            ))}
+          </div>
+          <SubChips db={db} date={date} />
+          <QuoteOfDay ctx={ctx} />
         </div>
       </div>
-      <QuoteOfDay ctx={ctx} />
       <CountdownChips db={db} />
-      <SubChips db={db} date={date} />
-      <Label>Planning</Label>
-      <CalFilter ctx={ctx} />
+      <div className="lbl-row"><Label>Planning</Label><CalFilter ctx={ctx} /></div>
       {evs.filter((e) => e.allDay).map((e) => <div key={e.id} className="ev allday" style={evStyle(db, e)}>{e.title}<EvLinks e={e} /></div>)}
       <div className="plan">
         {Array.from({ length: 17 }, (_, i) => i + 6).map((h) => {
@@ -80,7 +83,7 @@ export function DayLeft({ ctx }) {
           return (
             <div className="prow" key={h}>
               <span className="hr">{pad(h)}h</span>
-              {hev.map((e) => <span key={e.id} className="ev" style={evStyle(db, e)} title={[e.location, e.remind != null ? '🔔 ' + remindLabel(e.remind) : ''].filter(Boolean).join(' · ')}>{fmtTime(e.start)} {e.title}<EvLinks e={e} /></span>)}
+              {hev.map((e) => <span key={e.id} className="ev" style={evStyle(db, e)} title={[e.location, e.remind != null ? '🔔 ' + remindLabel(e.remind) : ''].filter(Boolean).join(' · ')}>{fmtTime(e.start)} {e.title}</span>)}
               <input className="hw" value={(d.schedule || {})[h] || ''} onChange={(ev) => setDay(k, { schedule: { ...(d.schedule || {}), [h]: ev.target.value } })} aria-label={`${h}h`} style={linked[h] && evColor(db, linked[h]) ? { borderLeft: `3px solid ${evColor(db, linked[h])}`, paddingLeft: 4 } : undefined} />
               {linked[h] && <button className="ev-opt" onClick={() => ctx.openEv({ id: linked[h].id, sched: linked[h].sched })} title="Agenda, rappel, adresse, visio" aria-label={`Détails du rendez-vous de ${h}h`}>{linked[h].remind != null ? '🔔' : '⚙︎'}</button>}
               {linked[h] && <EvLinks e={linked[h]} />}
@@ -117,8 +120,7 @@ export function DayRight({ ctx }) {
   };
   return (
     <div className="pg-in">
-      <WeekStrip ctx={ctx} eventsOn={eventsOn} extraEvents={extraEvents} />
-      <Label>Top 3 priorités</Label>
+      <div className="lbl-row"><Label>Top 3 priorités</Label><WeekStrip ctx={ctx} eventsOn={eventsOn} extraEvents={extraEvents} /></div>
       <div className="top3">
         {top3.map((t, i) => (
           <div key={i} className="t3"><span className="n">{i + 1}</span>
@@ -264,7 +266,6 @@ export function MonthLeft({ ctx }) {
   return (
     <div className="pg-in">
       <Head title={MONTHS_LONG[date.getMonth()]} sub={String(date.getFullYear())} onPrev={() => ctx.nav(-1)} onNext={() => ctx.nav(1)} />
-      <CalFilter ctx={ctx} />
       <div className="mgrid">
         {DAYS_SHORT.map((l, i) => <div key={i} className="mh">{l}</div>)}
         {Array.from({ length: 42 }, (_, i) => {
@@ -592,12 +593,12 @@ const canShareFiles = () => { try { return !!(navigator.canShare && navigator.ca
 export function SyncLeft({ ctx }) {
   const { db, setDb, saveFile, toast } = ctx;
   const file = useRef(null);
-  const blank = { id: null, title: '', date: ymd(ctx.date), start: '09:00', end: '10:00', allDay: false, location: '', acct: '', ecal: db.settings.lastCal || calsOf(db)[0].id, remind: '', url: '' };
+  const blank = { id: null, title: '', date: ymd(ctx.date), start: '09:00', end: '10:00', allDay: false, location: '', acct: '', ecal: db.settings.lastCal || calsOf(db)[0].id, remind: '', url: '', rrule: '' };
   const [f, setF] = useState(blank);
   const tm = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-  const edit = (e) => { setF({ id: e.id, title: e.title, date: ymd(new Date(e.start)), start: tm(e.start), end: tm(e.end || e.start), allDay: !!e.allDay, location: e.location || '', acct: e.acct || '', ecal: e.ecal || '', remind: e.remind != null ? String(e.remind) : '', url: e.url || '' }); };
+  const edit = (e) => { setF({ id: e.id, title: e.title, date: ymd(new Date(e.start)), start: tm(e.start), end: tm(e.end || e.start), allDay: !!e.allDay, location: e.location || '', acct: e.acct || '', ecal: e.ecal || '', remind: e.remind != null ? String(e.remind) : '', url: e.url || '', rrule: e.rrule || '' }); };
   const accts = googleAvailable() && readG().connected ? extras() : [];
-  const upcoming = [...db.events].filter((e) => new Date(e.end || e.start) >= new Date(Date.now() - 864e5)).sort((a, b) => new Date(a.start) - new Date(b.start)).slice(0, 40);
+  const upcoming = [...db.events].filter((e) => e.rrule || new Date(e.end || e.start) >= new Date(Date.now() - 864e5)).sort((a, b) => new Date(a.start) - new Date(b.start)).slice(0, 40);
   const onIcs = async (e) => {
     const fl = e.target.files?.[0]; e.target.value = '';
     if (!fl) return;
@@ -612,7 +613,7 @@ export function SyncLeft({ ctx }) {
     const s = f.allDay ? new Date(y, m - 1, d) : new Date(y, m - 1, d, sh, sm);
     const en = f.allDay ? new Date(y, m - 1, d + 1) : new Date(y, m - 1, d, eh, em);
     if (f.url && !isUrl(f.url)) { toast('Lien de visio : collez l\'adresse complète (https://…)'); return; }
-    const fields = { title: f.title.trim(), start: s.toISOString(), end: (en > s ? en : new Date(+s + 36e5)).toISOString(), allDay: f.allDay, location: f.location.trim(), ecal: f.ecal, url: f.url.trim(), remind: f.remind === '' ? null : +f.remind };
+    const fields = { title: f.title.trim(), start: s.toISOString(), end: (en > s ? en : new Date(+s + 36e5)).toISOString(), allDay: f.allDay, location: f.location.trim(), ecal: f.ecal, url: f.url.trim(), remind: f.remind === '' ? null : +f.remind, rrule: f.rrule };
     if (f.id) {
       setDb((x) => ({ ...x, events: x.events.map((e) => (e.id === f.id ? { ...e, ...fields, ...(e.gid && !e.acct ? { dirty: true } : {}) } : e)) }));
       toast('Rendez-vous modifié ✓');
@@ -647,6 +648,7 @@ export function SyncLeft({ ctx }) {
           <option value="">Sans agenda</option>
           {calsOf(db).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
+        <select value={f.rrule} onChange={(e) => setF({ ...f, rrule: e.target.value })} aria-label="Répéter">{RRULES.map(([v, l]) => <option key={v} value={v}>🔁 {l}</option>)}</select>
         <select value={f.remind} onChange={(e) => setF({ ...f, remind: e.target.value })} aria-label="Rappel">{REMINDS.map(([v, l]) => <option key={v} value={v}>🔔 {l}</option>)}</select>
         <input className="hw" placeholder="📍 Adresse (ouvre le GPS)" value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} aria-label="Adresse" />
         <input className="hw" type="url" placeholder="🎥 Lien visio (Meet, Zoom, Teams…)" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} aria-label="Lien visio" />
@@ -659,7 +661,7 @@ export function SyncLeft({ ctx }) {
         {upcoming.map((e) => (
           <div key={e.id} className="evi">
             <div className="d"><b>{new Date(e.start).getDate()}</b><span>{MONTHS_LONG[new Date(e.start).getMonth()].slice(0, 4)}</span></div>
-            <button className="t ev-edit" onClick={() => edit(e)} title="Modifier (agenda, rappel, adresse, visio)"><b>{evColor(db, e) && <i className="cdot sm" style={{ background: evColor(db, e) }} />}{e.title}</b><span>{e.allDay ? 'Toute la journée' : `${fmtTime(e.start)} – ${fmtTime(e.end)}`}{e.remind != null ? ` · 🔔 ${remindLabel(e.remind)}` : ''}{e.location ? ` · ${e.location}` : ''}{e.source === 'ics' ? ' · importé' : e.source === 'google' ? ` · ${e.cal || 'Google'}` : ''}</span></button>
+            <button className="t ev-edit" onClick={() => edit(e)} title="Modifier (agenda, rappel, adresse, visio)"><b>{evColor(db, e) && <i className="cdot sm" style={{ background: evColor(db, e) }} />}{e.title}</b><span>{e.allDay ? 'Toute la journée' : `${fmtTime(e.start)} – ${fmtTime(e.end)}`}{e.rrule ? ` · 🔁 ${rruleLabel(e.rrule, e.start).toLowerCase()}` : ''}{e.remind != null ? ` · 🔔 ${remindLabel(e.remind)}` : ''}{e.location ? ` · ${e.location}` : ''}{e.source === 'ics' ? ' · importé' : e.source === 'google' ? ` · ${e.cal || 'Google'}` : ''}</span></button>
             {e.location && <a className="ib" href={mapsLink(e.location)} target="_blank" rel="noopener noreferrer" title="Itinéraire (GPS)" aria-label="Itinéraire">📍</a>}
             {isUrl(e.url) && <a className="ib" href={e.url.trim()} target="_blank" rel="noopener noreferrer" title="Rejoindre la visio" aria-label="Rejoindre la visio">🎥</a>}
             <a className="ib" href={googleLink(e)} target="_blank" rel="noopener noreferrer" title="Ajouter à Google Agenda" aria-label="Ajouter à Google Agenda"><CalendarPlus size={15} /></a>

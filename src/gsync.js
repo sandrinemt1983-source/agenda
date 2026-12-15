@@ -102,6 +102,8 @@ function fromG(g, cal) {
   return {
     id: other ? `g-${cal.id}-${g.id}` : 'g-' + g.id, gid: g.id, ...(other ? { calId: cal.id, cal: cal.summaryOverride || cal.summary || '' } : {}), title: g.summary || 'Sans titre', start: s.toISOString(), end: e.toISOString(), allDay, location: g.location || '', desc, source: 'google',
     ...(ov != null ? { remind: ov } : {}), ...(url ? { url } : {}), ...(priv.ecal ? { ecal: priv.ecal } : {}),
+    ...(g.recurringEventId ? { rid: g.recurringEventId } : {}),
+    ...(g.recurrence?.length ? { rrule: (g.recurrence.find((x) => x.startsWith('RRULE:')) || '').slice(6) } : {}),
   };
 }
 function toG(e) {
@@ -111,6 +113,7 @@ function toG(e) {
     summary: e.title, location: e.location || '', description: [e.desc || '', e.url ? `Visio : ${e.url}` : ''].filter(Boolean).join('\n\n'),
     reminders: e.remind != null && e.remind !== '' ? { useDefault: false, overrides: [{ method: 'popup', minutes: +e.remind }] } : { useDefault: true },
     extendedProperties: { private: { ecal: e.ecal || '', url: e.url || '' } },
+    ...('rrule' in e ? { recurrence: e.rrule ? ['RRULE:' + e.rrule] : [] } : {}),
   };
   if (e.allDay) { if (en <= s) en = new Date(+s + 864e5); return { ...base, start: { date: ymd(s) }, end: { date: ymd(en) } }; }
   if (en <= s) en = new Date(+s + 36e5);
@@ -167,8 +170,12 @@ async function syncCalendar(db, onStep, skipPush) {
   // Google fait foi pour les rendez-vous liés (modifiés ou supprimés là-bas)
   // l'agenda de couleur choisi dans le carnet reste attaché au rendez-vous
   const prevBy = new Map(events.filter((e) => e.gid).map((e) => [e.gid, e]));
-  const kept = pulled.map((g) => { const o = prevBy.get(g.gid); return o && o.ecal && !g.ecal ? { ...g, ecal: o.ecal } : g; });
-  events = [...events.filter((e) => !e.gid || e.acct || !inWin(e) || e.dirty), ...kept.filter((g) => !events.some((e) => e.dirty && e.gid === g.gid))];
+  // rendez-vous récurrents créés dans le carnet : on garde la série (une seule ligne) et pas chaque occurrence
+  const masters = new Set(events.filter((e) => e.gid && e.rrule && !e.acct).map((e) => e.gid));
+  const inst = new Map(); pulled.forEach((g) => { if (g.rid && masters.has(g.rid) && !inst.has(g.rid)) inst.set(g.rid, g); });
+  const kept = pulled.filter((g) => !(g.rid && masters.has(g.rid))).map((g) => { const o = prevBy.get(g.gid); return o && o.ecal && !g.ecal ? { ...g, ecal: o.ecal } : g; });
+  events = events.map((e) => { const i = e.rrule && !e.dirty && inst.get(e.gid); return i && (i.title !== e.title || i.location !== e.location) ? { ...e, title: i.title, location: i.location } : e; });
+  events = [...events.filter((e) => !e.gid || e.acct || !inWin(e) || e.dirty || (e.rrule && inst.has(e.gid))), ...kept.filter((g) => !events.some((e) => e.dirty && e.gid === g.gid))];
   return schedFromGoogle(pre, { ...db, events, gDel: (db.gDel || []).filter((x) => x.startsWith('acct:')) });
 }
 
