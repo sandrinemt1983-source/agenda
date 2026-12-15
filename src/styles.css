@@ -370,3 +370,24 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .doodle-btn { width: 44px; height: 34px; padding: 4px; display: grid; place-items: center; color: #2b2430; }
 .doodle-btn .doodle { max-height: 26px; width: auto; height: 26px; }
 .lib-it .doodle { width: 80%; margin: auto; }
+
+.budget .b-sum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.5cqw; margin: 1cqh 0; }
+.budget .b-sum > div { background: var(--soft); border-radius: 10px; padding: 1cqh 2cqw; display: flex; flex-direction: column; gap: 2px; }
+.budget .b-sum span { font: 600 max(11px, 1.3cqh) 'Inter'; color: var(--deep); opacity: .8; }
+.budget .b-sum b { font: 700 max(14px, 2.2cqh) 'Inter'; }
+.budget .rest.ok { background: #dff2e3; } .budget .rest.ko { background: #f9dcdc; }
+.budget .pos { color: #3f8a55; } .budget .neg { color: #c0464f; }
+.b-cats { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: .8cqh; }
+.b-cat { display: flex; align-items: center; gap: 2cqw; font-size: max(12px, 1.5cqh); }
+.b-cat .emo { width: 2em; text-align: center; font-size: 1.3em; border: 0; background: transparent; }
+.b-cat .bar-w { flex: 1; }
+.b-cat .row { display: flex; justify-content: space-between; gap: 8px; }
+.b-cat .bar { height: 7px; border-radius: 4px; background: rgba(0,0,0,.07); margin-top: 3px; overflow: hidden; }
+.b-cat .bar > div { height: 100%; border-radius: 4px; }
+.b-cat input.nm, .b-cat input.lim { border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; font-size: 14px; background: #fff; min-width: 0; }
+.b-cat input.nm { flex: 1; } .b-cat input.lim { width: 6.5em; }
+.b-form .seg { display: flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.b-form .seg button { padding: 4px 12px; font: 600 13px 'Inter'; } .b-form .seg button.on { background: var(--accent); color: #fff; }
+.b-form .amt { width: 7em; font-size: 16px; border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; background: #fff; }
+.b-form select { font-size: 15px; border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; background: #fff; max-width: 14em; }
+.budget .evi > b { font: 700 max(13px, 1.6cqh) 'Inter'; white-space: nowrap; }

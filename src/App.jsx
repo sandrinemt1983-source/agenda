@@ -10,6 +10,7 @@ import { merge, syncMerge } from './merge.js';
 const unionEvents = (synced, now, before) => { const old = new Set(before.map((e) => e.id)); return [...synced, ...now.filter((e) => !old.has(e.id))]; };
 import { idbGet, idbSet, persist } from './store.js';
 import { strokesToText } from './hw.js';
+import { BudgetLeft, BudgetRight } from './budget.jsx';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
 import { InkLayer } from './ink.jsx';
 import { PlacedLayer } from './items.jsx';
@@ -410,7 +411,7 @@ export default function App() {
 
   const PAGES = {
     day: [DayLeft, DayRight], week: [WeekLeft, WeekRight], month: [MonthLeft, MonthRight],
-    vision: [VisionPage, VisionPage], shapes: [ShapesPage, ShapesPage], stickers: [StickersLeft, AvatarMaker], sync: [SyncLeft, SyncRight],
+    vision: [VisionPage, VisionPage], shapes: [ShapesPage, ShapesPage], stickers: [StickersLeft, AvatarMaker], sync: [SyncLeft, SyncRight], budget: [BudgetLeft, BudgetRight],
   }[view];
 
   // Balayage (mode tactile, page unique ou double)

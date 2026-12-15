@@ -43,5 +43,6 @@ export function syncMerge(local, remote) {
     custom: unionById(local.custom, remote.custom),
     habits,
     gDel: [...new Set([...(local.gDel || []), ...(remote.gDel || [])])],
+    ...(local.budget || remote.budget ? { budget: { cats: local.budget?.cats || remote.budget?.cats, tx: unionById(local.budget?.tx, remote.budget?.tx) } } : {}),
   };
 }
