@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   ChevronLeft, ChevronRight, Plus, X, Check, Droplet, Upload, Download, CalendarPlus, Copy, Trash2,
   Image as ImageIcon, Target, StickyNote, Sparkles, Shapes as ShapesIcon, Smile, RefreshCw, FileJson, Shuffle, Share2, Tablet, Smartphone, Monitor, Cloud,
@@ -352,10 +352,12 @@ export function StickerLibrary({ ctx, compact, onPick, onPinMood, initialTab = '
     setTab('canva');
   };
   const cat = ALL_CATS.find((c) => c.id === tab);
+  const tabsRef = useRef(null);
+  useEffect(() => { const el = tabsRef.current?.querySelector(`[data-tab="${tab}"]`); const box = tabsRef.current; if (el && box) box.scrollLeft = el.offsetLeft - box.clientWidth / 2 + el.offsetWidth / 2; }, [tab]);
   return (
     <div className={'lib' + (compact ? ' compact' : '')}>
-      <div className="lib-tabs scroll">
-        {tabs.map((t) => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.name}</button>)}
+      <div className="lib-tabs scroll" ref={tabsRef}>
+        {tabs.map((t) => <button key={t.id} className={tab === t.id ? 'on' : ''} data-tab={t.id} onClick={() => setTab(t.id)}>{t.name}</button>)}
       </div>
       <button className="import" onClick={() => file.current.click()}><Upload size={15} /> Importer mes stickers Canva (PNG)</button>
       <input ref={file} type="file" accept="image/png,image/*" multiple hidden onChange={importPng} />
@@ -471,7 +473,7 @@ export function AvatarMaker({ ctx }) {
   const [raw, setRaw] = useState(null);
   const pickPhoto = async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) setRaw(await ctx.readImage(f, 1400, 'image/jpeg')); };
   return (
-    <div className="pg-in">
+    <div className="pg-in maker-pg">
       <Label>Créateur d'avatar</Label>
       <div className="maker-act">
         <button className="pri" onClick={() => photoIn.current.click()}><ImageIcon size={14} /> {cfg.photo ? 'Changer ma photo' : 'Importer mon avatar (photo)'}</button>

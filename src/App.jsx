@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2, Cloud, RefreshCw, Type, Search, Bell,
-  Target, Printer, Sun, Moon,
+  Target, Printer, Sun, Moon, PenLine,
 } from 'lucide-react';
 import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, homeDate, clampRange, holidayEvents } from './data.js';
 import { ymd, uid } from './ics.js';
@@ -369,6 +369,7 @@ export default function App() {
     setDb((x) => ({ ...x, ink: { ...x.ink, [key]: [...(x.ink[key] || []), st] } }));
     history.current.push(key); lastPage.current = key;
     pendingInk.current.push({ key, st });
+    if ((st.tool === 'pen' || st.tool === 'marker') && s0.hwFields !== false) { clearTimeout(fieldTimer.current); fieldTimer.current = setTimeout(() => fieldsRef.current(), 1600); }
     if (st.tool === 'eraser') {
       // la gomme efface aussi les textes convertis qu'elle touche
       const hit = (db.placed[key] || []).filter((it) => {
@@ -386,6 +387,40 @@ export default function App() {
   };
   // Écriture manuscrite -> texte : convertit ce qui a été écrit depuis la dernière conversion
   const pendingInk = useRef([]);
+  // Écrire au stylet sur une ligne (tâche, repas, heure, gratitude…) : le texte reconnu va dans le champ
+  const fieldTimer = useRef(null), fieldsRef = useRef(() => {});
+  fieldsRef.current = async () => {
+    const byKey = {};
+    pendingInk.current.forEach((p) => { if (p.st.tool === 'pen' || p.st.tool === 'marker') (byKey[p.key] = byKey[p.key] || []).push(p.st); });
+    for (const [key, strokes] of Object.entries(byKey)) {
+      const page = document.querySelector(`.page[data-key="${CSS.escape(key)}"]`); if (!page) continue;
+      const pr = page.getBoundingClientRect();
+      const fields = [...page.querySelectorAll('.content input')].filter((f) => !f.readOnly && !f.disabled && /^(text|search|tel|email|)$/.test(f.getAttribute('type') || '') && f.offsetParent);
+      const groups = new Map();
+      for (const st of strokes) {
+        const xs = st.points.map((q) => q[0]), ys = st.points.map((q) => q[1]);
+        const cx = pr.left + ((Math.min(...xs) + Math.max(...xs)) / 2) * pr.width, cy = pr.top + ((Math.min(...ys) + Math.max(...ys)) / 2) * pr.height;
+        const h = (Math.max(...ys) - Math.min(...ys)) * pr.height;
+        const f = fields.find((el) => { const r = el.getBoundingClientRect(); return cx >= r.left - 6 && cx <= r.right + 40 && cy >= r.top - 8 && cy <= r.bottom + 8 && h < Math.max(r.height * 3.2, 40); });
+        if (f) { if (!groups.has(f)) groups.set(f, []); groups.get(f).push(st); }
+      }
+      for (const [f, sts] of groups) {
+        try {
+          const r = await strokesToText(sts, pageW, pageH);
+          const text = r.text.replace(/\n/g, ' ').trim(); if (!text) continue;
+          const was = f.value;
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+          setter.call(f, was ? `${was} ${text}` : text);
+          f.dispatchEvent(new Event('input', { bubbles: true }));
+          if (!was && /^(\+ )?(nouvelle|nouveau|ajouter)/i.test(f.placeholder || '')) setTimeout(() => f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), 30);
+          const used = new Set(sts);
+          setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).filter((st) => !used.has(st)) } }));
+          pendingInk.current = pendingInk.current.filter((p) => !used.has(p.st));
+          history.current = history.current.slice(0, Math.max(0, history.current.length - used.size));
+        } catch (e) { toast(e.message || 'Écriture non reconnue'); }
+      }
+    }
+  };
   const [hwBusy, setHwBusy] = useState(false);
   const toText = async () => {
     if (hwBusy) return;
@@ -528,7 +563,7 @@ export default function App() {
     const key = pk(side);
     return (
       <div key={key + anim} className={'page ' + (side === 0 ? 'left' : 'right') + visionBg + (dual ? ' dualp ' : ' single ') + anim}
-        style={{ width: pageW, height: pageH }}
+        style={{ width: pageW, height: pageH }} data-key={key}
         onPointerDown={(e) => { lastPage.current = key; if (!e.target.closest('.item,.itemtools')) setSelected(null); }}>
         <div className="content"><P ctx={ctx} side={side} /></div>
         <PlacedLayer items={db.placed[key] || []} interactive={mode === 'touch'} selected={selected} setSelected={setSelected}
@@ -575,6 +610,7 @@ export default function App() {
             <button className="tb" onClick={undo} title="Annuler"><Undo2 size={17} /></button>
             <button className="tb" onClick={toText} disabled={hwBusy} title="Convertir mon écriture en texte">{hwBusy ? <RefreshCw size={17} className="spin" /> : <Type size={17} />}<span>Texte</span></button>
             <button className="tb" onClick={clearInk} title="Effacer l'encre des pages visibles"><Trash size={17} /></button>
+            <button className={'tb' + (s0.hwFields !== false ? ' on' : '')} onClick={() => { setS({ hwFields: s0.hwFields === false }); toast(s0.hwFields === false ? 'Écrire sur une ligne la remplit en texte ✓' : 'Écriture libre : l\'encre reste dessinée'); }} title="Écrire sur une ligne (tâche, repas, heure…) la remplit en texte"><PenLine size={17} /><span>Lignes → texte</span></button>
             <button className={'tb' + (allowFinger ? ' on' : '')} onClick={() => setAllowFinger((v) => !v)} title={allowFinger ? 'Le doigt dessine aussi' : 'Stylet uniquement (le doigt est ignoré)'}><Fingerprint size={17} /><span>{allowFinger ? 'Doigt' : 'Stylet seul'}</span></button>
           </>
         )}

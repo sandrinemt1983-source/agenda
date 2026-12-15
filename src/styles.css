@@ -635,3 +635,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .w-row { display: grid; grid-template-columns: 1fr auto 3.5em auto; gap: 8px; align-items: center; font: 500 14px 'Inter'; border-bottom: 1px dashed var(--line); padding: 4px 0; }
 .w-row .pos { color: #3f8a55; } .w-row .neg { color: #c0464f; }
 .app.dark .w-set input, .app.dark .w-add input { background: #332a2e; color: #f1e6e8; }
+
+/* Corrections */
+.maker-pg { overflow-y: auto; overscroll-behavior: contain; }
+.app.dark .seg button.on { background: #4a3d42; color: #f3c9d0; }
+.app.dark .seg { background: rgba(255,255,255,.08); }
+.app.dark .postit .pi-txt, .app.dark .note-it, .app.dark .shape-txt, .app.dark .polaroid { color: #3a2f33; }
+.app.dark .goal-card .goal-t { color: #f1e6e8; }
