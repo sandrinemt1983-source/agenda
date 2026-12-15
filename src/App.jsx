@@ -390,7 +390,9 @@ export default function App() {
   const pendingInk = useRef([]);
   // Écrire au stylet sur une ligne (tâche, repas, heure, gratitude…) : le texte reconnu va dans le champ
   const fieldTimer = useRef(null), fieldsRef = useRef(() => {});
-  fieldsRef.current = async () => {
+  const fieldsRun = useRef(null);
+  fieldsRef.current = () => { if (!fieldsRun.current) fieldsRun.current = fillFields().finally(() => { fieldsRun.current = null; }); return fieldsRun.current; };
+  const fillFields = async () => {
     const byKey = {};
     pendingInk.current.forEach((p) => { if (p.st.tool === 'pen' || p.st.tool === 'marker') (byKey[p.key] = byKey[p.key] || []).push(p.st); });
     for (const [key, strokes] of Object.entries(byKey)) {
@@ -398,12 +400,32 @@ export default function App() {
       const pr = page.getBoundingClientRect();
       const fields = [...page.querySelectorAll('.content input')].filter((f) => !f.readOnly && !f.disabled && /^(text|search|tel|email|)$/.test(f.getAttribute('type') || '') && f.offsetParent);
       const groups = new Map();
+      const rects = fields.map((el) => ({ el, r: el.getBoundingClientRect() }));
       for (const st of strokes) {
         const xs = st.points.map((q) => q[0]), ys = st.points.map((q) => q[1]);
-        const cx = pr.left + ((Math.min(...xs) + Math.max(...xs)) / 2) * pr.width, cy = pr.top + ((Math.min(...ys) + Math.max(...ys)) / 2) * pr.height;
-        const h = (Math.max(...ys) - Math.min(...ys)) * pr.height;
-        const f = fields.find((el) => { const r = el.getBoundingClientRect(); return cx >= r.left - 6 && cx <= r.right + 40 && cy >= r.top - 8 && cy <= r.bottom + 8 && h < Math.max(r.height * 3.2, 40); });
-        if (f) { if (!groups.has(f)) groups.set(f, []); groups.get(f).push(st); }
+        const x0 = pr.left + Math.min(...xs) * pr.width, x1 = pr.left + Math.max(...xs) * pr.width;
+        const y0 = pr.top + Math.min(...ys) * pr.height, y1 = pr.top + Math.max(...ys) * pr.height;
+        const h = Math.max(1, y1 - y0);
+        // la ligne qui recouvre le plus le trait (l'écriture dépasse souvent la ligne : majuscules, J, y…)
+        let best = null, bestK = 0;
+        for (const { el, r } of rects) {
+          if (x1 < r.left - 12 || x0 > r.right + 40) continue;
+          if (h > Math.max(r.height * 5, 120)) continue; // grand dessin : on n'y touche pas
+          const ov = Math.min(y1, r.bottom + 6) - Math.max(y0, r.top - 6);
+          const k = ov / Math.min(h, r.height + 12);
+          if (k > bestK) { bestK = k; best = el; }
+        }
+        if (best && bestK >= 0.3) { if (!groups.has(best)) groups.set(best, []); groups.get(best).push(st); }
+      }
+      // petits traits isolés (points, accents) : rattachés à la ligne de leurs voisins
+      for (const st of strokes) {
+        if ([...groups.values()].some((g) => g.includes(st))) continue;
+        const xs = st.points.map((q) => q[0]), ys = st.points.map((q) => q[1]);
+        if ((Math.max(...ys) - Math.min(...ys)) * pr.height > 14 || (Math.max(...xs) - Math.min(...xs)) * pr.width > 14) continue;
+        const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+        for (const [el, g] of groups) {
+          if (g.some((o) => o.points.some((q) => Math.abs(q[0] - cx) * pr.width < 30 && Math.abs(q[1] - cy) * pr.height < 30))) { g.push(st); break; }
+        }
       }
       for (const [f, sts] of groups) {
         try {
@@ -415,6 +437,7 @@ export default function App() {
           f.dispatchEvent(new Event('input', { bubbles: true }));
           if (!was && /^(\+ )?(nouvelle|nouveau|ajouter)/i.test(f.placeholder || '')) setTimeout(() => f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), 30);
           const used = new Set(sts);
+          toast(`« ${text} » écrit dans la ligne ✓`);
           setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).filter((st) => !used.has(st)) } }));
           pendingInk.current = pendingInk.current.filter((p) => !used.has(p.st));
           history.current = history.current.slice(0, Math.max(0, history.current.length - used.size));
@@ -425,7 +448,10 @@ export default function App() {
   const [hwBusy, setHwBusy] = useState(false);
   const toText = async () => {
     if (hwBusy) return;
+    clearTimeout(fieldTimer.current);
+    if (s0.hwFields !== false) { setHwBusy(true); await fieldsRef.current(); setHwBusy(false); }
     const key = targetPage();
+    if (!pendingInk.current.some((p) => p.key === key && (p.st.tool === 'pen' || p.st.tool === 'marker'))) return;
     const mine = pendingInk.current.filter((p) => p.key === key).map((p) => p.st);
     setHwBusy(true);
     try {
@@ -445,6 +471,8 @@ export default function App() {
     } catch (e) { toast(e.message || 'Conversion impossible'); }
     setHwBusy(false);
   };
+  // en repassant en mode Tactile, l'écriture en attente sur les lignes est convertie tout de suite
+  useEffect(() => { if (mode === 'touch' && s0.hwFields !== false) { clearTimeout(fieldTimer.current); fieldsRef.current(); } }, [mode]);
   const undo = () => {
     const last = history.current[history.current.length - 1];
     if (last && last.hw) { // annule la conversion : l'écriture revient, le texte disparaît
