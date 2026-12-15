@@ -12,6 +12,7 @@ import { Avatar } from './avatar.jsx';
 import { DOODLES } from './doodles.js';
 import { Doodle, DOODLE_COLORS } from './items.jsx';
 import { Deco, DECOS, DECO_COLORS, decoItem } from './deco.jsx';
+import { PostIt, POSTIT_COLORS, POSTIT_SHAPES, postitItem } from './postit.jsx';
 import { BoardBar, boardsOf } from './boards.jsx';
 import { Pct, MonthGoals, monthGoalItems } from './progress.jsx';
 import { extraEvents, CountdownChips } from './suivis.jsx';
@@ -342,7 +343,7 @@ export function StickerLibrary({ ctx, compact, onPick, onPinMood, initialTab = '
   const { db, setDb, readImage } = ctx;
   const [tab, setTab] = useState(initialTab);
   const file = useRef(null);
-  const tabs = [...ALL_CATS.map((c) => ({ id: c.id, name: c.name })), { id: 'deco', name: 'Trombones & Washi' }, { id: 'doodles', name: 'Doodles' }, { id: 'avatars', name: 'Avatars' }, { id: 'canva', name: 'Mes stickers Canva' }];
+  const tabs = [...ALL_CATS.map((c) => ({ id: c.id, name: c.name })), { id: 'postit', name: 'Post-it' }, { id: 'deco', name: 'Trombones & Washi' }, { id: 'doodles', name: 'Doodles' }, { id: 'avatars', name: 'Avatars' }, { id: 'canva', name: 'Mes stickers Canva' }];
   const importPng = async (e) => {
     const files = [...(e.target.files || [])]; e.target.value = '';
     const added = [];
@@ -367,6 +368,9 @@ export function StickerLibrary({ ctx, compact, onPick, onPinMood, initialTab = '
             {onPinMood && !it.t && <button className="pin" aria-label={`Épingler ${it.l} en humeur du jour`} onClick={() => onPinMood(it.id)}>📌</button>}
           </div>
         ))}
+        {tab === 'postit' && POSTIT_SHAPES.flatMap((sh) => POSTIT_COLORS.slice(0, 6).map((c) => (
+          <button key={sh.id + c} className="lib-it pi-cell" title={sh.name} aria-label={`Post-it ${sh.name}`} onClick={() => onPick(postitItem(sh.id, c))}><PostIt it={{ shape: sh.id, fill: c }} editable={false} onText={() => {}} /></button>
+        )))}
         {tab === 'deco' && DECOS.map((d) => (
           <button key={d.id} className="lib-it deco-cell" title={d.name} aria-label={d.name} onClick={() => onPick(decoItem(d))}><Deco id={d.id} uid={'lib-' + d.id} /></button>
         ))}

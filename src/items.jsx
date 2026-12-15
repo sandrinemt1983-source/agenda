@@ -2,7 +2,7 @@ import React, { useRef } from 'react';
 import { FONTS } from './data.js';
 
 // Mise en forme du texte des éléments (gras, italique, souligné, barré, taille, police, couleur)
-export const TEXT_KINDS = ['text', 'note', 'shape', 'goal'];
+export const TEXT_KINDS = ['text', 'note', 'shape', 'goal', 'postit'];
 export const TEXT_COLORS = ['#2b2430', '#c25b6e', '#5b6fb5', '#4f8a6a', '#d18b3c', '#8a63c9'];
 const FONT_IDS = Object.keys(FONTS);
 const fmt = (it) => ({
@@ -17,6 +17,7 @@ import { Avatar } from './avatar.jsx';
 import { DOODLE_BY_ID } from './doodles.js';
 import { Deco, DECO_COLORS } from './deco.jsx';
 import { goalPct, pctOf } from './progress.jsx';
+import { PostIt, POSTIT_COLORS, POSTIT_SHAPES } from './postit.jsx';
 
 export const DOODLE_COLORS = ['#2b2430', '#c25b6e', '#5b6fb5', '#4f8a6a', '#d18b3c', '#8a63c9', '#ffffff'];
 // Doodle dessiné à la main : l'image sert de masque, la couleur est libre
@@ -115,6 +116,7 @@ export function ItemBody({ it, onPatch, editable }) {
   switch (it.kind) {
     case 'mood': return <MoodSticker m={BY_ID[it.ref]} />;
     case 'doodle': return <Doodle id={it.ref} color={it.color} />;
+    case 'postit': return <PostIt it={it} editable={editable} style={fmt(it)} onText={(text) => onPatch({ text })} />;
     case 'deco': return <Deco id={it.ref} color={it.color} uid={it.id} />;
     case 'badge': return <Badge b={BY_ID[it.ref]} />;
     case 'avatar': return <div className="avatar-st"><Avatar cfg={it.cfg} />{it.label && <span>{it.label}</span>}</div>;
@@ -228,6 +230,10 @@ export function PlacedLayer({ items = [], interactive, selected, setSelected, on
           {sel.kind === 'doodle' && (
             <button aria-label="Couleur du trait" onClick={() => patch(sel.id, { color: DOODLE_COLORS[(DOODLE_COLORS.indexOf(sel.color) + 1) % DOODLE_COLORS.length] })}><Paintbrush size={16} style={{ color: sel.color === '#ffffff' ? '#999' : sel.color }} /></button>
           )}
+          {sel.kind === 'postit' && (<>
+            <button aria-label="Couleur du post-it" onClick={() => patch(sel.id, { fill: POSTIT_COLORS[(POSTIT_COLORS.indexOf(sel.fill) + 1) % POSTIT_COLORS.length] })}><span className="dot" style={{ background: sel.fill }} /></button>
+            <button aria-label="Forme du post-it" className="txt" onClick={() => { const i = POSTIT_SHAPES.findIndex((x) => x.id === sel.shape); patch(sel.id, { shape: POSTIT_SHAPES[(i + 1) % POSTIT_SHAPES.length].id }); }}>Forme</button>
+          </>)}
           {sel.kind === 'deco' && (
             <button aria-label="Couleur" onClick={() => patch(sel.id, { color: DECO_COLORS[(DECO_COLORS.indexOf(sel.color) + 1) % DECO_COLORS.length] })}><span className="dot" style={{ background: sel.color }} /></button>
           )}
