@@ -17,7 +17,7 @@ import { NotesPage, notebookOf, boardsOf } from './boards.jsx';
 import { ProgressModal } from './progress.jsx';
 import { SuivisLeft, SuivisRight } from './suivis.jsx';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
-import { InkLayer } from './ink.jsx';
+import { InkLayer, setPressureMode } from './ink.jsx';
 import { PlacedLayer } from './items.jsx';
 import { LockScreen, LockSettings, readLock } from './lock.jsx';
 import {
@@ -301,6 +301,7 @@ export default function App() {
   }, [db]);
 
   const s0 = db.settings;
+  setPressureMode(s0.pressure);
   // Thèmes de saison : couleurs selon le mois affiché, couverture selon le mois en cours
   const SEASON = (m) => (m === 11 || m <= 1 ? 0 : m <= 4 ? 1 : m <= 7 ? 2 : 3);
   const s = s0.seasonal ? { ...s0, theme: ['lavande', 'rose', 'sauge', 'terracotta'][SEASON(date.getMonth())], cover: ['marbre', 'fleuri', 'arcenciel', 'terracotta'][SEASON(new Date().getMonth())] } : s0;
@@ -369,7 +370,7 @@ export default function App() {
     setDb((x) => ({ ...x, ink: { ...x.ink, [key]: [...(x.ink[key] || []), st] } }));
     history.current.push(key); lastPage.current = key;
     pendingInk.current.push({ key, st });
-    if ((st.tool === 'pen' || st.tool === 'marker') && s0.hwFields !== false) { clearTimeout(fieldTimer.current); fieldTimer.current = setTimeout(() => fieldsRef.current(), 1600); }
+    if ((st.tool === 'pen' || st.tool === 'marker') && s0.hwFields !== false) { clearTimeout(fieldTimer.current); fieldTimer.current = setTimeout(() => fieldsRef.current(), 2500); }
     if (st.tool === 'eraser') {
       // la gomme efface aussi les textes convertis qu'elle touche
       const hit = (db.placed[key] || []).filter((it) => {
@@ -568,7 +569,7 @@ export default function App() {
         <div className="content"><P ctx={ctx} side={side} /></div>
         <PlacedLayer items={db.placed[key] || []} interactive={mode === 'touch'} selected={selected} setSelected={setSelected}
           onChange={(arr) => setPlaced(key, arr)} onPin={view === 'day' ? pinMood : null} />
-        <InkLayer strokes={db.ink[key]} active={mode === 'pen'} pen={pen} allowFinger={allowFinger} onCommit={(st) => commitStroke(key, st)} />
+        <InkLayer strokes={db.ink[key]} active={mode === 'pen'} pen={pen} allowFinger={allowFinger} onCommit={(st) => commitStroke(key, st)} onStart={() => clearTimeout(fieldTimer.current)} />
         {!dual && <div className="holes">{Array.from({ length: Math.floor(pageH / 26) }, (_, i) => <i key={i} />)}</div>}
       </div>
     );
@@ -700,6 +701,16 @@ export default function App() {
               ))}
             </div>
             <p className="help">Les rappels s'affichent quand l'appli est ouverte ou en arrière-plan. Pour être prévenue à coup sûr, appareil éteint compris, synchronisez avec Google Agenda : il envoie aussi ses propres rappels.</p>
+            <div className="sec">Écriture au stylet</div>
+            <div className="opts2">
+              {[['aucune', 'Trait régulier'], ['douce', 'Pression douce'], ['forte', 'Pression forte']].map(([k, l]) => (
+                <button key={k} className={(s0.pressure || 'douce') === k ? 'on' : ''} onClick={() => setS({ pressure: k })}>{l}</button>
+              ))}
+            </div>
+            <div className="opts2">
+              <button className={s0.hwFields !== false ? 'on' : ''} onClick={() => setS({ hwFields: s0.hwFields === false })}>✍️ Écrire sur une ligne la remplit en texte</button>
+            </div>
+            <p className="help">« Trait régulier » ignore la pression du stylet (même épaisseur partout). Le bout gomme du stylet, ou son bouton, efface. Quand vous écrivez au stylet, la main posée sur l'écran ne dessine pas.</p>
             <div className="sec">Police d'écriture</div>
             <div className="opts2">
               {Object.entries(FONTS).map(([id, f]) => <button key={id} className={s.font === id ? 'on' : ''} style={{ fontFamily: f.css, fontSize: 18 * f.scale }} onClick={() => setS({ font: id })}>{f.name}</button>)}

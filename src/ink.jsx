@@ -39,10 +39,14 @@ export function drawStroke(ctx, s, w, h) {
   for (let i = 1; i < pts.length; i++) seg(ctx, pts, i, base, w, h);
 }
 
+// Pression -> épaisseur, adoucie (les stylets Android envoient souvent des pressions faibles et irrégulières)
+let PRESSURE = 'douce';
+export const setPressureMode = (m) => { PRESSURE = m || 'douce'; };
+const widthK = (p) => (PRESSURE === 'aucune' ? 1 : PRESSURE === 'forte' ? 0.45 + p * 1.1 : 0.72 + Math.sqrt(p) * 0.5);
 function seg(ctx, pts, i, base, w, h) {
   const a = pts[i - 1], b = pts[i];
-  const p = b[2] ?? 0.5;
-  ctx.lineWidth = Math.max(0.6, base * (0.45 + p * 1.1));
+  const p = ((a[2] ?? 0.5) + (b[2] ?? 0.5)) / 2;
+  ctx.lineWidth = Math.max(0.6, base * widthK(p));
   ctx.beginPath();
   const pa = pts[i - 2];
   if (pa) {
@@ -57,7 +61,8 @@ function seg(ctx, pts, i, base, w, h) {
   ctx.stroke();
 }
 
-export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit }) {
+let lastPen = 0; // anti-paume : après le stylet, la main posée sur l'écran ne dessine pas
+export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onStart }) {
   const baseRef = useRef(null), liveRef = useRef(null), boxRef = useRef(null);
   const size = useRef({ w: 1, h: 1 });
   const cur = useRef(null);
@@ -88,19 +93,25 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit }) {
   }, []);
   useEffect(redraw, [strokes]);
 
-  const pt = (e) => {
-    const r = boxRef.current.getBoundingClientRect();
-    const pr = e.pointerType === 'pen' ? (e.pressure || 0.5) : 0.5;
+  const pt = (e, prev) => {
+    const r = cur.rect;
+    let pr = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5;
+    if (prev) pr = prev[2] * 0.6 + pr * 0.4; // lissage de la pression
     return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, pr];
   };
 
   const down = (e) => {
     if (!active) return;
-    if (e.pointerType === 'touch' && !allowFinger) return;
+    if (e.pointerType === 'pen') lastPen = Date.now();
+    if (e.pointerType === 'touch' && (!allowFinger || Date.now() - lastPen < 1500)) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (cur.current) return; // un trait est déjà en cours (paume, 2e doigt) : on l'ignore
     e.preventDefault(); e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    cur.current = { id: e.pointerId, s: { tool: pen.tool, color: pen.color, size: pen.size, points: [pt(e)] } };
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* */ }
+    cur.rect = boxRef.current.getBoundingClientRect();
+    const tool = e.pointerType === 'pen' && ((e.buttons & 32) || e.button === 5) ? 'eraser' : pen.tool; // bout gomme du stylet
+    cur.current = { id: e.pointerId, s: { tool, color: pen.color, size: tool === 'eraser' && pen.tool !== 'eraser' ? Math.max(pen.size * 4, 18) : pen.size, points: [pt(e)] } };
+    onStart && onStart();
   };
   const move = (e) => {
     const c = cur.current; if (!c || c.id !== e.pointerId) return;
@@ -108,8 +119,11 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit }) {
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     const { w, h } = size.current;
     const s = c.s;
+    if (e.pointerType === 'pen') lastPen = Date.now();
     for (const ev of (evs.length ? evs : [e])) {
-      s.points.push(pt(ev));
+      const q = pt(ev, s.points[s.points.length - 1]), l = s.points[s.points.length - 1];
+      if (Math.abs(q[0] - l[0]) * w < 0.4 && Math.abs(q[1] - l[1]) * h < 0.4) continue; // tremblement : point identique
+      s.points.push(q);
       const i = s.points.length - 1;
       if (s.tool === 'pen' || s.tool === 'marker' || s.tool === 'eraser') {
         const target = s.tool === 'eraser' ? baseRef.current : liveRef.current;
@@ -134,8 +148,10 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit }) {
     cur.current = null;
     const s = c.s;
     s.points = s.points.map(([x, y, p]) => [+x.toFixed(4), +y.toFixed(4), +p.toFixed(2)]);
+    if (e.pointerType === 'pen') lastPen = Date.now();
+    // le trait fini passe tout de suite sur le calque de base : pas de clignotement
+    if (s.tool !== 'eraser') { const bc = baseRef.current.getContext('2d'); bc.save(); drawStroke(bc, s, size.current.w, size.current.h); bc.restore(); }
     const lc = liveRef.current;
-    lc.getContext('2d').save();
     const ctx = lc.getContext('2d'); ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, lc.width, lc.height); ctx.restore();
     onCommit(s);
   };
