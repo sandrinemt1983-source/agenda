@@ -865,3 +865,16 @@ a.ib { text-decoration: none; display: grid; place-items: center; }
 .bar.penrow .tb span { font-size: 12px; }
 .todo.carry { background: color-mix(in srgb, var(--soft, #f6eef0) 55%, transparent); border-radius: 6px; }
 .todo.carry .tag.from { white-space: nowrap; }
+.cat-ic { display: inline-grid; place-items: center; padding: 0; line-height: 1; }
+.cat-ic img { width: 1.35em; height: 1.35em; object-fit: cover; border-radius: 22%; }
+button.cat-ic { cursor: pointer; border-radius: 8px; }
+.emo-s.cat-ic img { width: 1.1em; height: 1.1em; vertical-align: -0.15em; }
+.catpick .dh b { display: flex; align-items: center; gap: 8px; }
+.catpick .cp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; max-height: 46vh; overflow: auto; margin: 8px 0; }
+.catpick .cp-grid button { height: 44px; font-size: 24px; border-radius: 10px; background: #f6eef0; border: 2px solid transparent; }
+.catpick .cp-grid button.on { border-color: #8a4b55; background: #fff; }
+.catpick .cp-act { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.modal .sheet.catpick .cp-act button { padding: 8px 12px; border-radius: 99px; background: #f6eef0; font: 600 13px 'Inter'; display: inline-flex; gap: 6px; align-items: center; }
+.modal .sheet.catpick .cp-act button.pri { background: #8a4b55; color: #fff; }
+.catpick .cp-own { font: 600 13px 'Inter'; display: inline-flex; gap: 6px; align-items: center; }
+.catpick .cp-own input { width: 3.2em; font-size: 20px; text-align: center; border: 1.5px solid #efe3e6; border-radius: 8px; padding: 2px; }

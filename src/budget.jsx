@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { subActive } from './plus.jsx';
-import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Trash2, X, ImagePlus } from 'lucide-react';
 import { MONTHS_LONG, FIRST, LAST } from './data.js';
 import { uid, ymd, pad } from './ics.js';
 
@@ -16,6 +17,37 @@ export const DEFAULT_CATS = [
   { id: 'epargne', name: 'Épargne', emoji: '🐷', limit: 0 },
   { id: 'divers', name: 'Divers', emoji: '✨', limit: 0 },
 ];
+// Image d'une catégorie : un emoji, ou une petite image perso (c.img, 160 px) qui se synchronise avec le carnet
+const CAT_EMOJIS = ['🏠', '🔑', '💡', '🔥', '💧', '📶', '🛒', '🥖', '🍎', '🍽️', '☕', '🍕', '🚗', '⛽', '🚆', '🚌', '🚲', '✈️', '💊', '🩺', '🦷', '👓', '🧴', '💄',
+  '💇‍♀️', '🛍️', '👗', '👟', '👜', '💍', '🎁', '🎉', '🎬', '🎮', '📚', '🎨', '🏋️‍♀️', '🧘‍♀️', '🏖️', '🏕️', '📱', '💻', '📺', '🎵', '👶', '🧸', '🎒', '🏫',
+  '🐶', '🐱', '🌿', '🪴', '🧹', '🧺', '🛠️', '🛡️', '🏦', '💳', '🐷', '💰', '💶', '📈', '🧾', '📦', '❤️', '⭐', '✨', '🌸', '🎀', '☀️', '🌙', '🍷'];
+export function CatIcon({ c, className = 'emo', onClick }) {
+  const inner = c.img ? <img src={c.img} alt="" draggable={false} /> : (c.emoji || '•');
+  return onClick ? <button type="button" className={className + ' cat-ic'} onClick={onClick} title="Changer l'image">{inner}</button> : <span className={className + ' cat-ic'}>{inner}</span>;
+}
+function CatPicker({ ctx, cat, onSet, onClose }) {
+  const file = useRef(null);
+  const pick = async (e) => {
+    const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
+    try { const img = await ctx.readImage(f, 160, 'image/webp'); onSet({ img }); onClose(); } catch { ctx.toast('Image illisible'); }
+  };
+  return createPortal(
+    <div className="modal" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="sheet small catpick">
+        <div className="dh"><b><CatIcon c={cat} /> {cat.name}</b><button onClick={onClose} aria-label="Fermer"><X size={18} /></button></div>
+        <div className="cp-grid">
+          {CAT_EMOJIS.map((e) => <button key={e} className={!cat.img && cat.emoji === e ? 'on' : ''} onClick={() => { onSet({ emoji: e, img: undefined }); onClose(); }}>{e}</button>)}
+        </div>
+        <div className="cp-act">
+          <button className="pri" onClick={() => file.current.click()}><ImagePlus size={15} /> Mon image (photo, sticker…)</button>
+          {cat.img && <button onClick={() => { onSet({ img: undefined }); onClose(); }}>Revenir à l'emoji</button>}
+          <label className="cp-own">Autre emoji : <input maxLength={4} value={cat.img ? '' : cat.emoji || ''} onChange={(e) => e.target.value && onSet({ emoji: e.target.value, img: undefined })} aria-label="Autre emoji" /></label>
+        </div>
+        <input ref={file} type="file" accept="image/*" hidden onChange={pick} />
+      </div>
+    </div>, document.querySelector('.app') || document.body);
+}
+
 const getB = (db) => ({ ...(db.budget || {}), cats: db.budget?.cats?.length ? db.budget.cats : DEFAULT_CATS, tx: db.budget?.tx || [] });
 const eur = (n) => (Math.round(n * 100) / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
 const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
@@ -59,8 +91,10 @@ function MonthLeftB({ ctx }) {
   const tx = monthTx(b, mk);
   const inc = tx.filter((t) => t.type === 'in').reduce((a, t) => a + t.amount, 0);
   const out = tx.filter((t) => t.type !== 'in').reduce((a, t) => a + t.amount, 0);
-  const [edit, setEdit] = useState(false);
+  const [edit, setEdit] = useState(false), [picking, setPicking] = useState(null);
   const setCats = (cats) => setDb((x) => ({ ...x, budget: { ...getB(x), cats } }));
+  const patchCat = (id, p) => setDb((x) => ({ ...x, budget: { ...getB(x), cats: getB(x).cats.map((y) => (y.id === id ? { ...y, ...p } : y)) } }));
+  const pc = picking && b.cats.find((c) => c.id === picking);
   return (
     <div className="pg-in budget">
       <MonthNav ctx={ctx} />
@@ -79,14 +113,14 @@ function MonthLeftB({ ctx }) {
             <div key={c.id} className="b-cat">
               {edit ? (
                 <>
-                  <input className="emo" value={c.emoji} onChange={(e) => setCats(b.cats.map((y) => (y.id === c.id ? { ...y, emoji: e.target.value } : y)))} aria-label="Emoji" />
+                  <CatIcon c={c} onClick={() => setPicking(c.id)} />
                   <input className="nm" value={c.name} onChange={(e) => setCats(b.cats.map((y) => (y.id === c.id ? { ...y, name: e.target.value } : y)))} aria-label="Nom" />
                   <input className="lim" inputMode="decimal" value={c.limit || ''} placeholder="plafond €" onChange={(e) => setCats(b.cats.map((y) => (y.id === c.id ? { ...y, limit: num(e.target.value) } : y)))} aria-label="Plafond" />
                   <button className="ib" aria-label="Supprimer la catégorie" onClick={() => { if (window.confirm(`Supprimer la catégorie ${c.name} ?`)) setCats(b.cats.filter((y) => y.id !== c.id)); }}><Trash2 size={14} /></button>
                 </>
               ) : (
                 <>
-                  <span className="emo">{c.emoji}</span>
+                  <CatIcon c={c} onClick={() => setPicking(c.id)} />
                   <div className="bar-w">
                     <div className="row"><span>{c.name}</span><b className={c.limit && spent > c.limit ? 'neg' : ''}>{eur(spent)}{c.limit ? ` / ${eur(c.limit)}` : ''}</b></div>
                     {c.limit > 0 && <div className="bar"><div style={{ width: pct + '%', background: spent > c.limit ? '#d9534f' : pct > 80 ? '#e0a03b' : 'var(--accent)' }} /></div>}
@@ -101,6 +135,7 @@ function MonthLeftB({ ctx }) {
         <button onClick={() => setEdit(!edit)}>{edit ? 'Terminé' : 'Modifier catégories et plafonds'}</button>
         {edit && <button onClick={() => setCats([...b.cats, { id: uid(), name: 'Nouvelle catégorie', emoji: '💡', limit: 0 }])}><Plus size={14} /> Catégorie</button>}
       </div>
+      {pc && <CatPicker ctx={ctx} cat={pc} onSet={(p) => patchCat(pc.id, p)} onClose={() => setPicking(null)} />}
     </div>
   );
 }
@@ -150,7 +185,7 @@ function MonthRightB({ ctx }) {
         {tx.map((t) => (
           <div key={t.id} className="evi">
             <div className="d"><b>{+t.date.slice(8, 10)}</b><span>{MONTHS_LONG[+t.date.slice(5, 7) - 1].slice(0, 4)}</span></div>
-            <div className="t"><b>{t.type === 'in' ? '💶' : catOf(t.cat)?.emoji || '•'} {t.label}</b><span>{t.type === 'in' ? 'Revenu' : catOf(t.cat)?.name || ''}{t.sub ? ' · abonnement' : t.fixed || t.virtual ? ' · tous les mois' : ''}</span></div>
+            <div className="t"><b>{t.type === 'in' ? '💶' : catOf(t.cat) ? <CatIcon c={catOf(t.cat)} className="emo-s" /> : '•'} {t.label}</b><span>{t.type === 'in' ? 'Revenu' : catOf(t.cat)?.name || ''}{t.sub ? ' · abonnement' : t.fixed || t.virtual ? ' · tous les mois' : ''}</span></div>
             <b className={t.type === 'in' ? 'pos' : 'neg'}>{t.type === 'in' ? '+' : '−'}{eur(t.amount)}</b>
             <button className="ib" aria-label="Supprimer" onClick={() => remove(t)}><Trash2 size={15} /></button>
           </div>
@@ -303,7 +338,7 @@ function YearRight({ ctx }) {
           const pct = Y.out ? (c.real / Y.out) * 100 : 0;
           return (
             <div key={c.id} className="b-cat">
-              <span className="emo">{c.emoji}</span>
+              <CatIcon c={c} />
               <div className="bar-w">
                 <div className="row"><span>{c.name}</span><b>{eur(c.real)} <small>{Math.round(pct)} %</small></b></div>
                 <div className="bar"><div style={{ width: pct + '%', background: 'var(--accent)' }} /></div>
