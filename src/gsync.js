@@ -1,6 +1,7 @@
 // Synchro Google : rendez-vous <-> Google Agenda (agenda principal)
 // et carnet complet <-> espace privé de l'appli dans Google Drive (appDataFolder).
 // Aucune donnée ne passe par un serveur tiers : le navigateur parle directement à Google.
+import { schedFromGoogle } from './schedsync.js';
 import { ymd, parseYmd } from './ics.js';
 import { FIRST, LAST } from './data.js';
 import { syncMerge } from './merge.js';
@@ -108,8 +109,17 @@ async function syncCalendar(db, onStep, skipPush) {
   for (let i = 0; i < pending.length; i++) {
     onStep(`Envoi des rendez-vous vers Google (${i + 1}/${pending.length})…`);
     const g = await api(CAL, json('POST', toG(pending[i])));
-    events = events.map((e) => (e.id === pending[i].id ? fromG(g) : e));
+    events = events.map((e) => (e.id === pending[i].id ? { ...fromG(g), ...(e.sched ? { sched: e.sched } : {}) } : e));
   }
+  // rendez-vous liés modifiés dans le carnet : mis à jour dans Google
+  if (!skipPush) {
+    for (const e of events.filter((x) => x.dirty && x.gid && !x.acct)) {
+      onStep('Mise à jour des rendez-vous dans Google…');
+      try { await api(`${calUrl(e.calId)}/${encodeURIComponent(e.gid)}`, json('PATCH', toG(e))); } catch { /* repris à la prochaine synchro */ continue; }
+      events = events.map((x) => (x.id === e.id ? { ...x, dirty: false } : x));
+    }
+  }
+  const pre = { ...db, events };
   if (!readG().mainEmail) { try { const me = await api(`${CALS}/primary`); if (me?.id) writeG({ mainEmail: me.id }); } catch { /* */ } }
   for (const d of (db.gDel || []).filter((x) => !x.startsWith('acct:'))) {
     const [calId, gid] = d.includes('|') ? d.split('|') : ['primary', d];
@@ -137,8 +147,8 @@ async function syncCalendar(db, onStep, skipPush) {
     } while (page);
   }
   // Google fait foi pour les rendez-vous liés (modifiés ou supprimés là-bas)
-  events = [...events.filter((e) => !e.gid || e.acct || !inWin(e)), ...pulled];
-  return { ...db, events, gDel: (db.gDel || []).filter((x) => x.startsWith('acct:')) };
+  events = [...events.filter((e) => !e.gid || e.acct || !inWin(e) || e.dirty), ...pulled.filter((g) => !events.some((e) => e.dirty && e.gid === g.gid))];
+  return schedFromGoogle(pre, { ...db, events, gDel: (db.gDel || []).filter((x) => x.startsWith('acct:')) });
 }
 
 // ---------- Carnet complet (Drive, dossier privé de l'appli) ----------

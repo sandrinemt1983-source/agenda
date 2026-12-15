@@ -15,6 +15,7 @@ import { BudgetLeft, BudgetRight } from './budget.jsx';
 import { ListsLeft, ListsRight, SearchModal, useReminders } from './extras.jsx';
 import { NotesPage, notebookOf, boardsOf } from './boards.jsx';
 import { ProgressModal } from './progress.jsx';
+import { reconcileSched, schedBaseline } from './schedsync.js';
 import { SuivisLeft, SuivisRight } from './suivis.jsx';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
 import { InkLayer, setPressureMode } from './ink.jsx';
@@ -277,6 +278,20 @@ export default function App() {
     } catch (e) { if (!silent) toast(e.message || 'Synchro impossible'); }
     setGs({ busy: false, step: '', q: null });
   };
+  // Rendez-vous écrits dans le planning (heures du jour, « 14h Dentiste » dans la semaine) -> événements -> Google Agenda
+  const schedPush = useRef(null);
+  useEffect(() => {
+    if (!hydrated) return;
+    if (!db.settings.schedSync) { setDb((x) => (x.settings.schedSync ? x : schedBaseline(x))); return; }
+    const t = setTimeout(() => {
+      if (reconcileSched(dbRef.current) === dbRef.current) return;
+      setDb((x) => reconcileSched(x));
+      if (!gOn || !hasToken()) return;
+      clearTimeout(schedPush.current);
+      schedPush.current = setTimeout(() => gSync(true), 6000);
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [hydrated, db.days, db.weekNotes, db.settings.schedSync]);
   // Quand l'appli passe en arrière-plan, on envoie les changements (sans fenêtre Google)
   useEffect(() => {
     const v = () => { if (document.visibilityState === 'hidden' && gOn && hasToken()) gSync(true); };

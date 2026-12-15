@@ -16,6 +16,7 @@ import { PostIt, POSTIT_COLORS, POSTIT_SHAPES, postitItem } from './postit.jsx';
 import { BoardBar, boardsOf } from './boards.jsx';
 import { Pct, MonthGoals, monthGoalItems } from './progress.jsx';
 import { extraEvents, CountdownChips } from './suivis.jsx';
+import { clearSchedSource } from './schedsync.js';
 
 const fmtTime = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}h${pad(d.getMinutes())}`; };
 export const mondayOf = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
@@ -67,7 +68,7 @@ export function DayLeft({ ctx }) {
       {evs.filter((e) => e.allDay).map((e) => <div key={e.id} className="ev allday">{e.title}</div>)}
       <div className="plan">
         {Array.from({ length: 17 }, (_, i) => i + 6).map((h) => {
-          const hev = evs.filter((e) => !e.allDay && new Date(e.start).getHours() === h);
+          const hev = evs.filter((e) => !e.allDay && new Date(e.start).getHours() === h && !(e.sched || '').startsWith('p|'));
           return (
             <div className="prow" key={h}>
               <span className="hr">{pad(h)}h</span>
@@ -148,7 +149,7 @@ function WeekBox({ ctx, day }) {
         <b>{DAYS_LONG[(day.getDay() + 6) % 7]}</b> <span>{day.getDate()}</span>
         {d.mood && BY_ID[d.mood] && <span className="me">{BY_ID[d.mood].e}</span>}
       </button>
-      <div className="wev">{evs.slice(0, 3).map((e) => <div key={e.id} className="ev">{e.allDay ? '' : fmtTime(e.start) + ' '}{e.title}</div>)}</div>
+      <div className="wev">{evs.filter((e) => !(e.sched || '').startsWith('w|')).slice(0, 3).map((e) => <div key={e.id} className="ev">{e.allDay ? '' : fmtTime(e.start) + ' '}{e.title}</div>)}</div>
       <textarea className="hw" value={(db.weekNotes || {})[k] || ''} onChange={(e) => ctx.setDb((x) => ({ ...x, weekNotes: { ...x.weekNotes, [k]: e.target.value } }))} aria-label={`Notes ${k}`} />
     </div>
   );
@@ -572,7 +573,7 @@ export function SyncLeft({ ctx }) {
             <div className="t"><b>{e.title}</b><span>{e.allDay ? 'Toute la journée' : `${fmtTime(e.start)} – ${fmtTime(e.end)}`}{e.location ? ` · ${e.location}` : ''}{e.source === 'ics' ? ' · importé' : e.source === 'google' ? ` · ${e.cal || 'Google'}` : ''}</span></div>
             <a className="ib" href={googleLink(e)} target="_blank" rel="noopener noreferrer" title="Ajouter à Google Agenda" aria-label="Ajouter à Google Agenda"><CalendarPlus size={15} /></a>
             <button className="ib" title="Fichier .ics (iPhone)" aria-label="Fichier .ics pour iPhone" onClick={() => saveFile(`${e.title.replace(/[^\w\- ]+/g, '').trim() || 'evenement'}.ics`, buildICS([e]))}><Download size={15} /></button>
-            <button className="ib" aria-label="Supprimer" onClick={() => setDb((x) => ({ ...x, events: x.events.filter((y) => y.id !== e.id), gDel: e.gid ? [...(x.gDel || []), e.acct ? `acct:${e.acct}|${e.gid}` : e.calId ? `${e.calId}|${e.gid}` : e.gid] : x.gDel }))}><Trash2 size={15} /></button>
+            <button className="ib" aria-label="Supprimer" onClick={() => setDb((x) => ({ ...(e.sched ? clearSchedSource(x, e.sched) : x), events: x.events.filter((y) => y.id !== e.id), gDel: e.gid ? [...(x.gDel || []), e.acct ? `acct:${e.acct}|${e.gid}` : e.calId ? `${e.calId}|${e.gid}` : e.gid] : x.gDel }))}><Trash2 size={15} /></button>
           </div>
         ))}
       </div>
