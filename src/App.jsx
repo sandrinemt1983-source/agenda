@@ -16,6 +16,7 @@ import { ListsLeft, ListsRight, SearchModal, useReminders } from './extras.jsx';
 import { NotesPage, notebookOf, boardsOf } from './boards.jsx';
 import { ProgressModal } from './progress.jsx';
 import { reconcileSched, schedBaseline } from './schedsync.js';
+import { HandwritePad, useHandwritePad, fillField } from './hwpad.jsx';
 import { SuivisLeft, SuivisRight } from './suivis.jsx';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
 import { InkLayer, setPressureMode } from './ink.jsx';
@@ -297,6 +298,7 @@ export default function App() {
     const v = () => { if (document.visibilityState === 'hidden' && gOn && hasToken()) gSync(true); };
     document.addEventListener('visibilitychange', v); return () => document.removeEventListener('visibilitychange', v);
   });
+  const [hwTarget, setHwTarget] = useHandwritePad(db.settings.hwFields !== false);
   const toast = useCallback((m) => { setToastMsg(m); clearTimeout(toast.t); toast.t = setTimeout(() => setToastMsg(''), 2400); }, []);
   const saveFile = useSaveFile(setFileModal, toast);
 
@@ -413,7 +415,7 @@ export default function App() {
     for (const [key, strokes] of Object.entries(byKey)) {
       const page = document.querySelector(`.page[data-key="${CSS.escape(key)}"]`); if (!page) continue;
       const pr = page.getBoundingClientRect();
-      const fields = [...page.querySelectorAll('.content input, .content textarea')].filter((f) => !f.readOnly && !f.disabled && f.offsetParent
+      const fields = [...page.querySelectorAll('.content input, .content textarea, .placed input, .placed textarea')].filter((f) => (!f.readOnly || f.closest('.placed')) && !f.disabled && f.offsetParent
         && (f.tagName === 'TEXTAREA' ? !f.closest('.notes-in, .sync') : /^(text|search|tel|email|)$/.test(f.getAttribute('type') || '')));
       const groups = new Map();
       const rects = fields.map((el) => ({ el, r: el.getBoundingClientRect() }));
@@ -446,13 +448,8 @@ export default function App() {
       for (const [f, sts] of groups) {
         try {
           const r = await strokesToText(sts, pageW, pageH);
-          const area = f.tagName === 'TEXTAREA';
-          const text = (area ? r.text : r.text.replace(/\n/g, ' ')).trim(); if (!text) continue;
-          const was = f.value;
-          const setter = Object.getOwnPropertyDescriptor(area ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set;
-          setter.call(f, was ? `${was}${area ? '\n' : ' '}${text}` : text);
-          f.dispatchEvent(new Event('input', { bubbles: true }));
-          if (!area && !was && /^(\+ )?(nouvelle|nouveau|ajouter)/i.test(f.placeholder || '')) setTimeout(() => f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), 30);
+          const text = (f.tagName === 'TEXTAREA' ? r.text : r.text.replace(/\n/g, ' ')).trim(); if (!text) continue;
+          fillField(f, text);
           const used = new Set(sts);
           toast(`« ${text} » écrit dans la ligne ✓`);
           setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).filter((st) => !used.has(st)) } }));
@@ -842,6 +839,7 @@ export default function App() {
 
       {searchOpen && <SearchModal ctx={ctx} onClose={() => setSearchOpen(false)} />}
       {progOpen && <ProgressModal ctx={ctx} onClose={() => setProgOpen(false)} />}
+      {hwTarget && <HandwritePad target={hwTarget} toast={toast} onClose={() => setHwTarget(null)} />}
       {toastMsg && <div className="toast" role="status">{toastMsg}</div>}
     </div>
   );

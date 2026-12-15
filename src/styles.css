@@ -642,3 +642,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .app.dark .seg { background: rgba(255,255,255,.08); }
 .app.dark .postit .pi-txt, .app.dark .note-it, .app.dark .shape-txt, .app.dark .polaroid { color: #3a2f33; }
 .app.dark .goal-card .goal-t { color: #f1e6e8; }
+
+/* Carnet d'écriture au stylet pour n'importe quel champ */
+.hwpad-modal { z-index: 90; }
+.sheet.hwpad { max-width: 680px; width: 96vw; }
+.hp-zone { position: relative; height: 200px; border-radius: 12px; background: #fff repeating-linear-gradient(transparent 0 49px, var(--line) 49px 50px); border: 1.5px dashed var(--accent); touch-action: none; margin: 8px 0; }
+.hp-zone canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hp-ph { position: absolute; left: 16px; top: 16px; color: #b8a9ad; font: 500 15px 'Inter'; pointer-events: none; }
+.hp-cur { font-style: italic; }
