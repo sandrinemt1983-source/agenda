@@ -3,7 +3,7 @@
 // Aucune donnée ne passe par un serveur tiers : le navigateur parle directement à Google.
 import { ymd, parseYmd } from './ics.js';
 import { FIRST, LAST } from './data.js';
-import { merge } from './merge.js';
+import { syncMerge } from './merge.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
 
 const SKEY = 'agenda-digital-google';
@@ -188,8 +188,9 @@ export async function syncAll(db, { onStep = () => {}, ask, confirmPush }) {
     if (remoteDb && remoteDb.settings && remoteDb.days) {
       const choice = localChanged ? await ask(!st.remoteTime) : 'remote';
       if (choice === 'remote') cur = remoteDb;
-      else if (choice === 'merge') cur = { ...merge(db, remoteDb), gDel: [...new Set([...(db.gDel || []), ...(remoteDb.gDel || [])])] };
+      else if (choice === 'merge') cur = syncMerge(db, remoteDb);
       if (choice === null) throw new Error('Synchronisation annulée');
+      if (choice === 'skip') return null; // synchro discrète : on laisse le choix pour la prochaine synchro manuelle
     }
   }
   const pending = toPush(cur);

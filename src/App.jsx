@@ -5,7 +5,9 @@ import {
 import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, homeDate, clampRange, holidayEvents } from './data.js';
 import { ymd, uid } from './ics.js';
 import { seed } from './seed.js';
-import { merge } from './merge.js';
+import { merge, syncMerge } from './merge.js';
+// rendez-vous : version synchronisée + ceux ajoutés pendant la synchro
+const unionEvents = (synced, now, before) => { const old = new Set(before.map((e) => e.id)); return [...synced, ...now.filter((e) => !old.has(e.id))]; };
 import { idbGet, idbSet, persist } from './store.js';
 import { strokesToText } from './hw.js';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
@@ -244,11 +246,13 @@ export default function App() {
       const before = dbRef.current;
       const out = await syncAll(before, {
         onStep: (step) => setGs((g) => ({ ...g, step })),
-        ask: (first) => (silent ? Promise.resolve('merge') : askUser({ kind: 'conflict', first })),
+        ask: (first) => (silent ? Promise.resolve('skip') : askUser({ kind: 'conflict', first })),
         confirmPush: (n) => (silent ? Promise.resolve(undefined) : askUser({ kind: 'push', n })),
       });
       // garde les modifications faites pendant la synchro (rare) : on ne remplace que si rien n'a bougé
-      setDb((x) => (x === before ? out : { ...merge(out, x), events: out.events }));
+      if (!out) { setGs({ busy: false, step: '', q: null }); return; }
+      // modifications faites pendant la synchro : gardées (elles gagnent)
+      setDb((x) => (x === before ? out : { ...syncMerge(x, out), events: unionEvents(out.events, x.events, before.events) }));
       dbRef.current = out;
       if (!silent) {
         // comptes supplémentaires dont la connexion a expiré : un toucher par compte
@@ -257,7 +261,7 @@ export default function App() {
           if (!go) continue;
           const b2 = dbRef.current;
           const o2 = await syncOneExtra(b2, email, (step) => setGs((g) => ({ ...g, step })));
-          setDb((x) => (x === b2 ? o2 : { ...merge(o2, x), events: o2.events })); dbRef.current = o2;
+          setDb((x) => (x === b2 ? o2 : { ...syncMerge(x, o2), events: unionEvents(o2.events, x.events, b2.events) })); dbRef.current = o2;
         }
         toast('Synchronisé avec Google ✓');
       }
