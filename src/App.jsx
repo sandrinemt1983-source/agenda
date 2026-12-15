@@ -508,13 +508,14 @@ export default function App() {
     const strokes = db.ink[key] || [], kill = new Set();
     if (emode === 'hl') strokes.forEach((st, i) => { if (st.tool === 'highlighter' && ep.some((p) => near(st, p))) kill.add(i); });
     else for (const p of ep) { for (let i = strokes.length - 1; i >= 0; i--) { const st = strokes[i]; if (st.tool === 'eraser' || st.tool === 'highlighter') continue; if (near(st, p)) { kill.add(i); break; } } }
-    if (!kill.size) { toast(emode === 'hl' ? 'Aucun surlignage touché' : 'Aucun trait touché'); return; }
+    if (!kill.size) { if (emode === 'hl' || !eraseFields(key, er)) toast(emode === 'hl' ? 'Aucun surlignage touché' : 'Aucun trait touché'); return; }
     hist.current.force = true;
     setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).filter((st, i) => !(kill.has(i) && st === strokes[i])) } }));
   };
   // Gomme passée sur une ligne déjà convertie en texte (tâche, case de la semaine…) : efface ce texte-là
   const eraseFields = (key, st) => {
-    const page = document.querySelector(`.page[data-key="${CSS.escape(key)}"]`); if (!page) return;
+    let n = 0;
+    const page = document.querySelector(`.page[data-key="${CSS.escape(key)}"]`); if (!page) return 0;
     const pr = page.getBoundingClientRect();
     const pts = st.points.map(([x, y]) => [pr.left + x * pr.width, pr.top + y * pr.height]);
     const fields = [...page.querySelectorAll('.content input, .content textarea')].filter((f) => !f.readOnly && !f.disabled && f.offsetParent && f.value
@@ -527,6 +528,16 @@ export default function App() {
         // il faut balayer une bonne partie de la ligne (pas juste l'effleurer)
         const xs = inside.map((q) => q[0]);
         if (Math.max(...xs) - Math.min(...xs) < Math.min(r.width * 0.25, 40 * (r.height / f.offsetHeight || 1))) continue;
+        n++;
+        // une tâche / un élément de liste : on supprime la ligne entière (son bouton « Supprimer »)
+        if (!isAddField(f)) {
+          let row = f.parentElement, del = null;
+          for (let i = 0; i < 3 && row && !row.classList.contains('content'); i++, row = row.parentElement) {
+            if (row.querySelectorAll('input[type=text], input:not([type]), textarea').length > 1) break;
+            del = row.querySelector('button[aria-label="Supprimer"], button.rm'); if (del) break;
+          }
+          if (del && !/habitude|pièce|catégorie|répétition/i.test(del.getAttribute('aria-label') || '')) { del.click(); continue; }
+        }
         setFieldValue(f, '');
         continue;
       }
@@ -542,14 +553,16 @@ export default function App() {
       m.remove();
       const hit = new Set();
       inside.forEach(([, y]) => { const rr = Math.floor((y - top) / lh); span.forEach(([a, b], i) => { if (rr >= a && rr < b) hit.add(i); }); });
-      if (hit.size) setFieldValue(f, lines.filter((_, i) => !hit.has(i)).join('\n'));
+      if (hit.size) { n++; setFieldValue(f, lines.filter((_, i) => !hit.has(i)).join('\n')); }
     }
+    if (n) lastFill.current = null;
+    return n;
   };
   // Écriture manuscrite -> texte : convertit ce qui a été écrit depuis la dernière conversion
   const pendingInk = useRef([]);
   // Écrire au stylet sur une ligne (tâche, repas, heure, gratitude…) : le texte reconnu va dans le champ
   const fieldTimer = useRef(null), fieldsRef = useRef(() => {});
-  const FIELD_DELAY = 600; // ms après le dernier trait
+  const FIELD_DELAY = 350; // ms après le dernier trait
   // ligne « + nouvelle tâche… » : validée seulement quand on a fini d'écrire (sinon « Appeler » puis « maman » = 2 tâches)
   const addPend = useRef(null);
   const armAdd = (f, ms) => { clearTimeout(addPend.current?.t); addPend.current = { f, t: setTimeout(() => { addPend.current = null; submitField(f); }, ms) }; };
@@ -595,17 +608,22 @@ export default function App() {
       }
       for (const [f, sts] of groups) {
         try {
-          const r = await strokesToText(sts, DW, DH);
-          const text = (f.tagName === 'TEXTAREA' ? r.text : r.text.replace(/\n/g, ' ')).trim(); if (!text) continue;
-          // même case, même hauteur, quelques secondes après : c'est la suite de la ligne (pas une nouvelle ligne)
+          // même case, même hauteur, peu après : c'est la suite de la ligne -> on relit TOUTE la ligne d'un coup
+          // (un mot coupé par une pause est ainsi reconnu en entier, et remplace le morceau déjà posé)
           const ys = sts.flatMap((st) => st.points.map((q) => pr.top + q[1] * pr.height)), gy0 = Math.min(...ys), gy1 = Math.max(...ys), gc = (gy0 + gy1) / 2;
           const lf = lastFill.current;
-          const same = lf && lf.f === f && Date.now() - lf.t < 8000 && gc > lf.y0 - 6 && gc < lf.y1 + 6 && f.value;
-          fillField(f, text, { noEnter: true, sep: same ? ' ' : undefined });
-          lastFill.current = { f, t: Date.now(), y0: same ? Math.min(lf.y0, gy0) : gy0, y1: same ? Math.max(lf.y1, gy1) : gy1 };
-          if (isAddField(f)) armAdd(f, 1600);
+          const same = !!(lf && lf.f === f && f.value === lf.after && Date.now() - lf.t < 8000 && gc > lf.y0 - 6 && gc < lf.y1 + 6);
+          const all = same ? [...lf.strokes, ...sts] : sts;
+          const r = await strokesToText(all, DW, DH);
+          const text = (f.tagName === 'TEXTAREA' ? r.text : r.text.replace(/\n/g, ' ')).trim(); if (!text) continue;
+          if (same && f.value !== lf.after) continue; // modifié entre-temps : on ne touche à rien
+          const before = same ? lf.before : f.value, sep = f.tagName === 'TEXTAREA' ? '\n' : ' ';
+          const val = before ? before.replace(/\s+$/, '') + sep + text : text;
+          setFieldValue(f, val);
+          lastFill.current = { f, t: Date.now(), y0: same ? Math.min(lf.y0, gy0) : gy0, y1: same ? Math.max(lf.y1, gy1) : gy1, strokes: all, before, after: val };
+          if (isAddField(f)) armAdd(f, 1500);
           const used = new Set(sts);
-          toast(`« ${text} » écrit dans la ligne ✓`);
+          
           setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).filter((st) => !used.has(st)) } }));
           pendingInk.current = pendingInk.current.filter((p) => !used.has(p.st));
           history.current = history.current.slice(0, Math.max(0, history.current.length - used.size));
