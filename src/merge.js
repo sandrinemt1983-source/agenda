@@ -50,6 +50,6 @@ export function syncMerge(local, remote) {
     boards: unionById(local.boards, remote.boards),
     notebook: unionById(local.notebook, remote.notebook),
     gDel: [...new Set([...(local.gDel || []), ...(remote.gDel || [])])],
-    ...(local.budget || remote.budget ? { budget: { cats: local.budget?.cats || remote.budget?.cats, tx: unionById(local.budget?.tx, remote.budget?.tx) } } : {}),
+    ...(local.budget || remote.budget ? { budget: { ...remote.budget, ...local.budget, cats: local.budget?.cats || remote.budget?.cats, tx: unionById(local.budget?.tx, remote.budget?.tx) } } : {}),
   };
 }

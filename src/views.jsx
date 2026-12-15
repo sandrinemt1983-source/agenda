@@ -13,6 +13,7 @@ import { DOODLES } from './doodles.js';
 import { Doodle, DOODLE_COLORS } from './items.jsx';
 import { Deco, DECOS, DECO_COLORS, decoItem } from './deco.jsx';
 import { BoardBar, boardsOf } from './boards.jsx';
+import { Pct, MonthGoals, monthGoalItems } from './progress.jsx';
 
 const fmtTime = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}h${pad(d.getMinutes())}`; };
 export const mondayOf = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
@@ -94,7 +95,7 @@ export function DayRight({ ctx }) {
             <input className="hw" value={t} onChange={(e) => { const n = [...top3]; n[i] = e.target.value; setDay(k, { top3: n }); }} aria-label={`Priorité ${i + 1}`} /></div>
         ))}
       </div>
-      <Label>To-do list</Label>
+      <Label>To-do list <Pct done={todos.filter((x) => x.done).length} total={todos.length} /></Label>
       <div className="todos">
         {todos.map((t) => (
           <div key={t.id} className={'todo' + (t.done ? ' done' : '')}>
@@ -170,6 +171,7 @@ function HabitTable({ ctx, days, letters }) {
         <div className="hrow" key={h.id} style={{ gridTemplateColumns: `${dense ? '17cqw' : 'minmax(0,4fr)'} repeat(${days.length}, minmax(0,1fr))` }}>
           <span className="hn">
             <input className="hw" value={h.name} onChange={(e) => setDb((x) => ({ ...x, habits: x.habits.map((y) => y.id === h.id ? { ...y, name: e.target.value } : y) }))} />
+            {(() => { const t = ymd(new Date()), ks = days.map(ymd).filter((k) => k <= t); return ks.length ? <small className="hp">{Math.round((ks.filter((k) => h.checks[k]).length / ks.length) * 100)}%</small> : null; })()}
             <button className="rm" aria-label="Supprimer l'habitude" onClick={() => setDb((x) => ({ ...x, habits: x.habits.filter((y) => y.id !== h.id) }))}><X size={11} /></button>
           </span>
           {days.map((d) => { const k = ymd(d); return <button key={k} className={'hc' + (h.checks[k] ? ' on' : '')} aria-label={`${h.name} ${k}`} onClick={() => toggle(h.id, k)} />; })}
@@ -227,8 +229,8 @@ export function MonthRight({ ctx }) {
     <div className="pg-in">
       <Label>Suivi d'habitudes du mois</Label>
       <HabitTable ctx={ctx} days={Array.from({ length: n }, (_, i) => new Date(date.getFullYear(), date.getMonth(), i + 1))} letters />
-      <Label>Objectifs du mois</Label>
-      <textarea className="hw lined mgoals" value={notes.goals || ''} placeholder="Ce que je veux accomplir ce mois-ci…" onChange={(e) => setN({ goals: e.target.value })} />
+      <Label>Objectifs du mois <Pct done={monthGoalItems(notes).filter((x) => x.done).length} total={monthGoalItems(notes).length} /></Label>
+      <MonthGoals notes={notes} setN={setN} />
       <Label>Notes</Label>
       <textarea className="hw lined mnotes" value={notes.notes || ''} onChange={(e) => setN({ notes: e.target.value })} aria-label="Notes du mois" />
     </div>

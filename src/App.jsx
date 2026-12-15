@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2, Cloud, RefreshCw, Type, Search, Bell,
+  Target,
 } from 'lucide-react';
 import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, homeDate, clampRange, holidayEvents } from './data.js';
 import { ymd, uid } from './ics.js';
@@ -13,6 +14,7 @@ import { strokesToText } from './hw.js';
 import { BudgetLeft, BudgetRight } from './budget.jsx';
 import { ListsLeft, ListsRight, SearchModal, useReminders } from './extras.jsx';
 import { NotesPage, notebookOf, boardsOf } from './boards.jsx';
+import { ProgressModal } from './progress.jsx';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
 import { InkLayer } from './ink.jsx';
 import { PlacedLayer } from './items.jsx';
@@ -212,6 +214,7 @@ export default function App() {
   const [confirmReset, setConfirmReset] = useState(false);
   const [listSel, setListSel] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [progOpen, setProgOpen] = useState(false);
   const [gs, setGs] = useState({ busy: false, step: '', q: null }); // synchro Google
   const dbRef = useRef(null);
   const [full, setFull] = useState(null); // null | 'native' | 'immersif'
@@ -510,7 +513,7 @@ export default function App() {
     const P = PAGES[side];
     const key = pk(side);
     return (
-      <div key={key + anim} className={'page ' + (side === 0 ? 'left' : 'right') + visionBg + (dual ? '' : ' single ' + anim)}
+      <div key={key + anim} className={'page ' + (side === 0 ? 'left' : 'right') + visionBg + (dual ? ' dualp ' : ' single ') + anim}
         style={{ width: pageW, height: pageH }}
         onPointerDown={(e) => { lastPage.current = key; if (!e.target.closest('.item,.itemtools')) setSelected(null); }}>
         <div className="content"><P ctx={ctx} side={side} /></div>
@@ -565,6 +568,7 @@ export default function App() {
         <button className="tb" onClick={() => go(dated || view === 'budget' ? view : 'day', homeDate())} title="Aujourd'hui"><CalendarHeart size={17} /><span>Aujourd'hui</span></button>
         {gOn && <button className="tb" onClick={() => gSync()} disabled={gs.busy} title="Synchroniser avec Google">{gs.busy ? <RefreshCw size={17} className="spin" /> : <Cloud size={17} />}<span>Synchro</span></button>}
         <button className="tb" onClick={() => setDrawer({ tab: 'energie', pin: false })} title="Stickers"><Sticker size={17} /><span>Stickers</span></button>
+        <button className="tb" onClick={() => setProgOpen(true)} title="Avancement de mes objectifs"><Target size={17} /><span>Objectifs</span></button>
         <button className="tb" onClick={() => setSearchOpen(true)} title="Rechercher"><Search size={17} /><span>Chercher</span></button>
         <button className="tb" onClick={() => setSettings(true)} title="Personnaliser"><Palette size={17} /><span>Style</span></button>
         <button className="tb" onClick={toggleFull} title={full ? 'Quitter le plein écran' : 'Plein écran'}>{full ? <Minimize2 size={17} /> : <Maximize2 size={17} />}<span>{full ? 'Réduire' : 'Plein écran'}</span></button>
@@ -723,6 +727,7 @@ export default function App() {
       )}
 
       {searchOpen && <SearchModal ctx={ctx} onClose={() => setSearchOpen(false)} />}
+      {progOpen && <ProgressModal ctx={ctx} onClose={() => setProgOpen(false)} />}
       {toastMsg && <div className="toast" role="status">{toastMsg}</div>}
     </div>
   );

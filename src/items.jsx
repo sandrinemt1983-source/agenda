@@ -16,6 +16,7 @@ import { ALL_CATS, SHAPE_FILLS } from './data.js';
 import { Avatar } from './avatar.jsx';
 import { DOODLE_BY_ID } from './doodles.js';
 import { Deco, DECO_COLORS } from './deco.jsx';
+import { goalPct, pctOf } from './progress.jsx';
 
 export const DOODLE_COLORS = ['#2b2430', '#c25b6e', '#5b6fb5', '#4f8a6a', '#d18b3c', '#8a63c9', '#ffffff'];
 // Doodle dessiné à la main : l'image sert de masque, la couleur est libre
@@ -64,16 +65,31 @@ function ShapeItem({ it, onText, editable }) {
 }
 
 function Goal({ it, onPatch, editable }) {
+  const steps = it.steps || [];
+  const p = goalPct(it);
+  const setSteps = (arr) => onPatch({ steps: arr, progress: arr.length ? pctOf(arr.filter((x) => x.done).length, arr.length) : it.progress });
   return (
     <div className="goal-card">
       <div className="goal-pin" />
       <input className="hw goal-t" style={fmt(it)} value={it.title} readOnly={!editable} onChange={(e) => onPatch({ title: e.target.value })} />
-      <div className="goal-bar"><div style={{ width: `${it.progress}%` }} /></div>
+      <div className="goal-bar"><div style={{ width: `${p}%` }} /></div>
+      {steps.length > 0 && (
+        <div className="goal-steps">
+          {steps.map((st) => (
+            <div key={st.id} className={'gs' + (st.done ? ' done' : '')}>
+              <button className="cb" aria-label="Cocher l'étape" onClick={() => setSteps(steps.map((x) => (x.id === st.id ? { ...x, done: !x.done } : x)))}>{st.done ? '✓' : ''}</button>
+              <input className="hw" value={st.text} readOnly={!editable} placeholder="Étape…" onChange={(e) => setSteps(steps.map((x) => (x.id === st.id ? { ...x, text: e.target.value } : x)))} />
+              {editable && <button className="rm" aria-label="Supprimer l'étape" onClick={() => setSteps(steps.filter((x) => x.id !== st.id))}>×</button>}
+            </div>
+          ))}
+        </div>
+      )}
       <div className="goal-row">
-        <button onClick={() => onPatch({ progress: Math.max(0, it.progress - 5) })} aria-label="Moins">−</button>
-        <span>{it.progress}%</span>
-        <button onClick={() => onPatch({ progress: Math.min(100, it.progress + 5) })} aria-label="Plus">+</button>
+        {!steps.length && <button onClick={() => onPatch({ progress: Math.max(0, p - 5) })} aria-label="Moins">−</button>}
+        <span>{p}%</span>
+        {!steps.length && <button onClick={() => onPatch({ progress: Math.min(100, p + 5) })} aria-label="Plus">+</button>}
       </div>
+      {editable && <button className="gs-add" onClick={() => setSteps([...steps, { id: Math.random().toString(36).slice(2, 9), text: '', done: false }])}>+ étape à cocher</button>}
     </div>
   );
 }
