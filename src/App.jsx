@@ -6,7 +6,7 @@ import {
 import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, homeDate, clampRange, holidayEvents } from './data.js';
 import { ymd, uid } from './ics.js';
 import { seed } from './seed.js';
-import { merge, syncMerge } from './merge.js';
+import { merge, syncMerge, merge3 } from './merge.js';
 // rendez-vous : version synchronisée + ceux ajoutés pendant la synchro
 const unionEvents = (synced, now, before) => { const old = new Set(before.map((e) => e.id)); return [...synced, ...now.filter((e) => !old.has(e.id))]; };
 import { idbGet, idbSet, persist } from './store.js';
@@ -272,8 +272,13 @@ export default function App() {
   useEffect(() => { if (googleAvailable() && clientId()) loadGis().catch(() => {}); }, []);
   const askUser = (q) => new Promise((resolve) => setGs((g) => ({ ...g, q: { ...q, resolve } })));
   const answer = (v) => { gs.q?.resolve(v); setGs((g) => ({ ...g, q: null })); };
+  const syncBusy = useRef(false);
   const gSync = async (silent = false) => {
-    if (gs.busy) return;
+    if (gs.busy || syncBusy.current) return;
+    syncBusy.current = true;
+    try { await gSyncRun(silent); } finally { syncBusy.current = false; }
+  };
+  const gSyncRun = async (silent) => {
     setGs({ busy: true, step: 'Connexion à Google…', q: null });
     try {
       const before = dbRef.current;
@@ -281,12 +286,14 @@ export default function App() {
         onStep: (step) => setGs((g) => ({ ...g, step })),
         ask: (first) => (silent ? Promise.resolve('skip') : askUser({ kind: 'conflict', first })),
         confirmPush: (n) => (silent ? Promise.resolve(undefined) : askUser({ kind: 'push', n })),
+        quick: silent,
       });
       // garde les modifications faites pendant la synchro (rare) : on ne remplace que si rien n'a bougé
       if (!out) { setGs({ busy: false, step: '', q: null }); return; }
       // modifications faites pendant la synchro : gardées (elles gagnent)
-      hist.current.reset = true;
-      setDb((x) => (x === before ? out : { ...syncMerge(x, out), events: unionEvents(out.events, x.events, before.events) }));
+      hist.current.reset = true; fromSync.current = true;
+      // modifications faites pendant la synchro : fusionnées (rien n'est perdu)
+      setDb((x) => (x === before ? out : merge3(before, x, out)));
       dbRef.current = out;
       if (!silent) {
         // comptes supplémentaires dont la connexion a expiré : un toucher par compte
@@ -327,14 +334,24 @@ export default function App() {
   }, [hydrated, db.days, db.weekNotes, db.settings.schedSync]);
   // Synchro automatique entre appareils (sans fenêtre Google) : en passant en arrière-plan, au retour dans l'appli
   // et toutes les 3 minutes pendant l'utilisation, tant que la connexion Google de l'heure est valide
-  const lastAuto = useRef(0);
-  const autoSync = () => { if (!gOn || !hasToken() || gs.busy || Date.now() - lastAuto.current < 45e3) return; lastAuto.current = Date.now(); gSync(true); };
+  const lastAuto = useRef(0), fromSync = useRef(false), changeT = useRef(null);
+  const autoSync = () => { if (!gOn || !hasToken() || syncBusy.current || Date.now() - lastAuto.current < 10e3) return; lastAuto.current = Date.now(); gSync(true); };
+  const autoRef = useRef(autoSync); autoRef.current = autoSync;
+  // chaque modification part vers Google ~10 s après la dernière retouche (l'autre appareil la reçoit à sa prochaine vérification)
+  useEffect(() => {
+    if (!hydrated) return undefined;
+    if (fromSync.current) { fromSync.current = false; return undefined; }
+    clearTimeout(changeT.current);
+    changeT.current = setTimeout(() => autoRef.current(), 10e3);
+    return undefined;
+  }, [db]);
   useEffect(() => {
     const v = () => { if (document.visibilityState === 'hidden') { if (gOn && hasToken()) gSync(true); } else autoSync(); };
     document.addEventListener('visibilitychange', v); return () => document.removeEventListener('visibilitychange', v);
   });
-  useEffect(() => { if (hydrated) { const t = setTimeout(autoSync, 1500); return () => clearTimeout(t); } return undefined; }, [hydrated]);
-  useEffect(() => { const i = setInterval(() => { if (document.visibilityState === 'visible') autoSync(); }, 180e3); return () => clearInterval(i); });
+  useEffect(() => { if (hydrated) { const t = setTimeout(() => autoRef.current(), 1500); return () => clearTimeout(t); } return undefined; }, [hydrated]);
+  // vérifie toutes les 45 s s'il y a du nouveau depuis l'autre appareil (requête légère si rien n'a changé)
+  useEffect(() => { const i = setInterval(() => { if (document.visibilityState === 'visible') autoRef.current(); }, 45e3); return () => clearInterval(i); }, []);
   const [hwTarget, setHwTarget] = useHandwritePad(db.settings.hwFields !== false);
   const toast = useCallback((m) => { setToastMsg(m); clearTimeout(toast.t); toast.t = setTimeout(() => setToastMsg(''), 2400); }, []);
   const saveFile = useSaveFile(setFileModal, toast);
@@ -444,6 +461,25 @@ export default function App() {
         history.current.push({ erased: hit, key });
       }
     }
+  };
+  // Gomme sélective : retire les traits de surligneur touchés, ou les ratures (le trait le plus récent à chaque endroit)
+  // sans toucher à l'écriture ni au texte en dessous
+  const eraseStrokes = (key, er, emode, sz) => {
+    const W = sz.w || DW, H = sz.h || DH, rad = er.size / 2;
+    const ep = er.points.map(([x, y]) => [x * W, y * H]);
+    const segD = (px, py, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy; let t = l2 ? ((px - a[0]) * dx + (py - a[1]) * dy) / l2 : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy); };
+    const near = (st, [px, py]) => {
+      const pts = st.points.map(([x, y]) => [x * W, y * H]), r = rad + (st.size || 2) / 2 + 2;
+      if (pts.length === 1) return Math.hypot(px - pts[0][0], py - pts[0][1]) < r;
+      for (let i = 1; i < pts.length; i++) if (segD(px, py, pts[i - 1], pts[i]) < r) return true;
+      return false;
+    };
+    const strokes = db.ink[key] || [], kill = new Set();
+    if (emode === 'hl') strokes.forEach((st, i) => { if (st.tool === 'highlighter' && ep.some((p) => near(st, p))) kill.add(i); });
+    else for (const p of ep) { for (let i = strokes.length - 1; i >= 0; i--) { const st = strokes[i]; if (st.tool === 'eraser' || st.tool === 'highlighter') continue; if (near(st, p)) { kill.add(i); break; } } }
+    if (!kill.size) { toast(emode === 'hl' ? 'Aucun surlignage touché' : 'Aucun trait touché'); return; }
+    hist.current.force = true;
+    setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).filter((st, i) => !(kill.has(i) && st === strokes[i])) } }));
   };
   // Écriture manuscrite -> texte : convertit ce qui a été écrit depuis la dernière conversion
   const pendingInk = useRef([]);
@@ -699,7 +735,7 @@ export default function App() {
         <div className="content"><P ctx={ctx} side={side} /></div>
         <PlacedLayer items={db.placed[key] || []} interactive={mode === 'touch'} selected={selected} setSelected={setSelected}
           onChange={(arr) => setPlaced(key, arr)} onPin={view === 'day' ? pinMood : null} />
-        <InkLayer strokes={db.ink[key]} active={mode === 'pen'} pen={pen} allowFinger={allowFinger} onCommit={(st) => commitStroke(key, st)} onStart={() => clearTimeout(fieldTimer.current)} />
+        <InkLayer strokes={db.ink[key]} active={mode === 'pen'} pen={pen} allowFinger={allowFinger} onCommit={(st) => commitStroke(key, st)} onStart={() => clearTimeout(fieldTimer.current)} onErase={(er, m, sz) => eraseStrokes(key, er, m, sz)} />
         {!dual && <div className="holes">{Array.from({ length: Math.floor(DH / 26) }, (_, i) => <i key={i} />)}</div>}
       </div>
       </div></div>
@@ -736,6 +772,11 @@ export default function App() {
                   onClick={() => setPen((p) => ({ ...p, tool: t.id, size: t.size, color: t.id === 'highlighter' ? HL_COLORS[0] : (p.tool === 'highlighter' ? PEN_COLORS[0] : p.color) }))}><t.I size={17} /></button>
               ))}
             </div>
+            {pen.tool === 'eraser' && (
+              <div className="seg emode" role="group" aria-label="Type de gomme">
+                {[['', 'Tout'], ['hl', 'Surlignage'], ['stroke', 'Ratures']].map(([m, l]) => <button key={m} className={(pen.emode || '') === m ? 'on' : ''} onClick={() => setPen((p) => ({ ...p, emode: m }))} title={m === 'hl' ? 'Efface seulement le surligneur (pas l\'écriture)' : m === 'stroke' ? 'Efface seulement le trait le plus récent touché (une rature), pas l\'écriture en dessous' : 'Gomme classique'}>{l}</button>)}
+              </div>
+            )}
             {pen.tool !== 'eraser' && (
               <div className="cols">
                 {colors.map((c) => <button key={c} className={pen.color === c ? 'on' : ''} style={{ background: c }} aria-label={`Couleur ${c}`} onClick={() => setPen((p) => ({ ...p, color: c }))} />)}

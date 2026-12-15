@@ -829,3 +829,4 @@ a.ib { text-decoration: none; display: grid; place-items: center; }
 }
 .more-sheet .more-it { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 8px; font: 600 16px 'Inter'; border-bottom: 1px solid #f2e7ea; text-align: left; color: #3a2f33; }
 .desk.narrow { align-items: start; padding-top: 12px; }
+.seg.emode button { padding: 0 10px; font-size: 13px; }

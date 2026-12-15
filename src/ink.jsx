@@ -62,7 +62,7 @@ function seg(ctx, pts, i, base, w, h) {
 }
 
 let lastPen = 0; // anti-paume : après le stylet, la main posée sur l'écran ne dessine pas
-export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onStart }) {
+export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onStart, onErase }) {
   const baseRef = useRef(null), liveRef = useRef(null), boxRef = useRef(null);
   const size = useRef({ w: 1, h: 1 });
   const cur = useRef(null);
@@ -118,7 +118,9 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onS
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* */ }
     cur.rect = boxRef.current.getBoundingClientRect();
     const tool = e.pointerType === 'pen' && ((e.buttons & 32) || e.button === 5) ? 'eraser' : pen.tool; // bout gomme du stylet
-    cur.current = { id: e.pointerId, touch: e.pointerType === 'touch', t0: Date.now(), s: { tool, color: pen.color, size: tool === 'eraser' && pen.tool !== 'eraser' ? Math.max(pen.size * 4, 18) : pen.size, points: [pt(e)] } };
+    // gomme sélective (surlignage seul, ou ratures) : on ne gomme pas les pixels, on retire des traits entiers
+    const emode = tool === 'eraser' && pen.tool === 'eraser' && pen.emode && onErase ? pen.emode : '';
+    cur.current = { id: e.pointerId, touch: e.pointerType === 'touch', t0: Date.now(), emode, s: { tool, color: pen.color, size: tool === 'eraser' && pen.tool !== 'eraser' ? Math.max(pen.size * 4, 18) : pen.size, points: [pt(e)] } };
     onStart && onStart();
   };
   const move = (e) => {
@@ -133,6 +135,12 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onS
       if (Math.abs(q[0] - l[0]) * w < 0.4 && Math.abs(q[1] - l[1]) * h < 0.4) continue; // tremblement : point identique
       s.points.push(q);
       const i = s.points.length - 1;
+      if (c.emode) { // trace grise d'aperçu seulement
+        const ctx = liveRef.current.getContext('2d');
+        ctx.save(); ctx.strokeStyle = 'rgba(120,110,115,.35)'; ctx.lineCap = 'round'; ctx.lineWidth = s.size;
+        ctx.beginPath(); ctx.moveTo(s.points[s.points.length - 2][0] * w, s.points[s.points.length - 2][1] * h); ctx.lineTo(q[0] * w, q[1] * h); ctx.stroke(); ctx.restore();
+        continue;
+      }
       if (s.tool === 'pen' || s.tool === 'marker' || s.tool === 'eraser') {
         const target = s.tool === 'eraser' ? baseRef.current : liveRef.current;
         const ctx = target.getContext('2d');
@@ -157,6 +165,10 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onS
     const s = c.s;
     s.points = s.points.map(([x, y, p]) => [+x.toFixed(4), +y.toFixed(4), +p.toFixed(2)]);
     if (e.pointerType === 'pen') lastPen = Date.now();
+    if (c.emode) {
+      const lc0 = liveRef.current, x0 = lc0.getContext('2d'); x0.save(); x0.setTransform(1, 0, 0, 1, 0, 0); x0.clearRect(0, 0, lc0.width, lc0.height); x0.restore();
+      onErase(s, c.emode, size.current); return;
+    }
     // le trait fini passe tout de suite sur le calque de base : pas de clignotement
     if (s.tool !== 'eraser') { const bc = baseRef.current.getContext('2d'); bc.save(); drawStroke(bc, s, size.current.w, size.current.h); bc.restore(); }
     const lc = liveRef.current;

@@ -4,7 +4,9 @@
 import { schedFromGoogle } from './schedsync.js';
 import { ymd, parseYmd } from './ics.js';
 import { FIRST, LAST } from './data.js';
-import { syncMerge } from './merge.js';
+import { syncMerge, merge3 } from './merge.js';
+import { idbGet, idbSet } from './store.js';
+const BASE = 'agenda-digital-sync-base'; // dernier état commun (pour la fusion à trois voies)
 import { GOOGLE_CLIENT_ID } from './config.js';
 
 const SKEY = 'agenda-digital-google';
@@ -190,9 +192,9 @@ async function findFile() {
   const r = await api(`${DRV}?${q}`);
   return (r.files || [])[0] || null;
 }
-async function uploadFile(id, text) {
+async function uploadFile(id, text, name = FILE) {
   const t = await getToken();
-  const meta = id ? {} : { name: FILE, parents: ['appDataFolder'] };
+  const meta = id ? {} : { name, parents: ['appDataFolder'] };
   // Envoi « reprenable » : accepte les gros carnets (photos, encre)
   const r = await fetch(`${id ? `${UPL}/${id}` : UPL}?uploadType=resumable&fields=id,modifiedTime`, {
     method: id ? 'PATCH' : 'POST',
@@ -212,42 +214,76 @@ async function uploadFile(id, text) {
 }
 
 // ---------- Synchro complète ----------
-// ask(question) -> 'merge' | 'remote' | 'local'
-export async function syncAll(db, { onStep = () => {}, ask, confirmPush }) {
+// Chaque appareil enregistre SA copie du carnet (carnet-<appareil>.json) dans l'espace privé de l'appli sur Google Drive
+// et lit celles des autres : personne n'écrase jamais le fichier d'un autre, même si deux appareils synchronisent en même temps.
+// Fusion à trois voies avec, pour chaque autre appareil, la dernière version de lui déjà intégrée (base).
+const devId = () => { let d = localStorage.getItem('agenda-digital-dev'); if (!d) { d = Math.random().toString(36).slice(2, 10); localStorage.setItem('agenda-digital-dev', d); } return d; };
+const myName = () => `carnet-${devId()}.json`;
+async function listCarnets() {
+  const q = new URLSearchParams({ spaces: 'appDataFolder', q: "name contains 'carnet' and trashed=false", fields: 'files(id,name,modifiedTime)', pageSize: '50' });
+  const r = await api(`${DRV}?${q}`);
+  return (r.files || []).filter((f) => /^carnet(-[\w]+)?\.json$/.test(f.name));
+}
+const baseKey = (name) => `${BASE}:${name}`;
+async function getBase(name) { try { const b = await idbGet(baseKey(name)); return b && b.json ? JSON.parse(b.json) : null; } catch { return null; } }
+async function setBase(name, json) { try { await idbSet(baseKey(name), { json }); } catch { /* */ } }
+
+// ask(question) -> 'merge' | 'remote' | 'local' | 'skip'
+export async function syncAll(db, { onStep = () => {}, ask, confirmPush, quick = false }) {
   const st = readG();
   onStep('Connexion à Google…');
   await getToken();
   onStep('Lecture du carnet enregistré sur Google…');
-  const remote = await findFile();
+  const files = await listCarnets();
+  const seen = { ...(st.peers || {}) };
   let cur = db;
-  if (remote && remote.modifiedTime !== st.remoteTime) {
-    const remoteDb = await api(`${DRV}/${remote.id}?alt=media`);
-    const localChanged = hashDb(db) !== st.localHash;
-    if (remoteDb && remoteDb.settings && remoteDb.days) {
-      const choice = localChanged ? await ask(!st.remoteTime) : 'remote';
-      if (choice === 'remote') cur = remoteDb;
-      else if (choice === 'merge') cur = syncMerge(db, remoteDb);
+  const localChanged = hashDb(db) !== st.localHash;
+  for (const f of files) {
+    if (f.name === myName() || seen[f.name] === f.modifiedTime) continue;
+    // l'ancien fichier commun déjà intégré lors des synchros précédentes
+    if (f.name === FILE && st.remoteTime === f.modifiedTime) { seen[f.name] = f.modifiedTime; continue; }
+    onStep('Récupération des modifications de l\'autre appareil…');
+    const r = await api(`${DRV}/${f.id}?alt=media`);
+    if (!r || !r.settings || !r.days) { seen[f.name] = f.modifiedTime; continue; }
+    const base = await getBase(f.name);
+    if (base) cur = merge3(base, cur, r);
+    else if (!localChanged && st.localHash) cur = syncMerge(r, cur); // cet appareil n'a rien changé : l'autre version gagne, rien n'est perdu
+    else {
+      // toute première rencontre avec cet appareil
+      const choice = await ask(!st.localHash);
       if (choice === null) throw new Error('Synchronisation annulée');
-      if (choice === 'skip') return null; // synchro discrète : on laisse le choix pour la prochaine synchro manuelle
+      if (choice === 'remote') cur = r;
+      else if (choice !== 'local') cur = syncMerge(cur, r);
     }
+    await setBase(f.name, JSON.stringify(r));
+    seen[f.name] = f.modifiedTime;
   }
-  const pending = toPush(cur);
-  let skipPush = false;
-  if (pending.length && !st.pushAsked) {
-    const ok = await confirmPush(pending.length);
-    if (ok === undefined) skipPush = true; // synchro discrète : on demandera plus tard
-    else if (!ok) cur = { ...cur, events: cur.events.map((e) => (pending.some((p) => p.id === e.id) ? { ...e, noPush: true } : e)) };
-    if (!skipPush) writeG({ pushAsked: true });
+  writeG({ peers: seen });
+  // agendas Google : à chaque synchro manuelle, sinon toutes les 3 min ou quand il y a quelque chose à envoyer
+  const calDue = !quick || Date.now() - (st.lastCal || 0) > 170e3 || toPush(cur).length || cur.events.some((e) => e.dirty) || (cur.gDel || []).length;
+  if (calDue) {
+    writeG({ lastCal: Date.now() });
+    const pending = toPush(cur);
+    let skipPush = false;
+    if (pending.length && !readG().pushAsked) {
+      const ok = await confirmPush(pending.length);
+      if (ok === undefined) skipPush = true; // synchro discrète : on demandera plus tard
+      else if (!ok) cur = { ...cur, events: cur.events.map((e) => (pending.some((p) => p.id === e.id) ? { ...e, noPush: true } : e)) };
+      if (!skipPush) writeG({ pushAsked: true });
+    }
+    cur = await syncCalendar(cur, onStep, skipPush);
+    for (const email of extras()) if (hasXToken(email)) cur = await syncExtra(cur, email, onStep);
   }
-  cur = await syncCalendar(cur, onStep, skipPush);
-  for (const email of extras()) if (hasXToken(email)) cur = await syncExtra(cur, email, onStep);
-  return saveNotebook(cur, remote?.id, onStep);
+  return saveNotebook(cur, onStep, files);
 }
 
-async function saveNotebook(cur, fileId, onStep) {
+async function saveNotebook(cur, onStep, files) {
+  const json = JSON.stringify(cur), h = hashDb(cur), st = readG();
+  if (h === st.localHash && st.ownId) { writeG({ lastSync: Date.now() }); return cur; } // rien de nouveau ici : pas d'envoi
   onStep('Enregistrement du carnet sur Google…');
-  const saved = await uploadFile(fileId || readG().fileId, JSON.stringify(cur));
-  writeG({ remoteTime: saved.modifiedTime, fileId: saved.id, localHash: hashDb(cur), lastSync: Date.now() });
+  const mine = (files || await listCarnets()).find((f) => f.name === myName());
+  const saved = await uploadFile(mine?.id || st.ownId || null, json, myName());
+  writeG({ ownId: saved.id, localHash: h, lastSync: Date.now() });
   return cur;
 }
 
@@ -325,5 +361,5 @@ async function syncExtra(db, email, onStep) {
 export async function syncOneExtra(db, email, onStep = () => {}) {
   await xGetToken(email);
   const cur = await syncExtra(db, email, onStep);
-  return saveNotebook(cur, null, onStep);
+  return saveNotebook(cur, onStep);
 }

@@ -63,3 +63,62 @@ export function syncMerge(local, remote) {
     ...(local.budget || remote.budget ? { budget: { ...remote.budget, ...local.budget, cats: local.budget?.cats || remote.budget?.cats, tx: unionById(local.budget?.tx, remote.budget?.tx), subs: unionById(local.budget?.subs, remote.budget?.subs) } } : {}),
   };
 }
+
+// ---------- Fusion à trois voies (synchro entre appareils) ----------
+// base = dernier état commun envoyé sur Google ; local = cet appareil ; remote = l'autre appareil.
+// Ce qui n'a changé que d'un côté est repris tel quel ; si les deux ont changé la même chose, cet appareil gagne.
+// Les listes (tâches, rendez-vous, traits d'encre, stickers…) sont fusionnées élément par élément,
+// les suppressions faites d'un côté sont appliquées de l'autre.
+const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+export function deepEq(a, b) {
+  if (a === b) return true;
+  if (typeof a !== typeof b || !a || !b || typeof a !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (!deepEq(a[i], b[i])) return false; return true; }
+  const ka = Object.keys(a), kb = Object.keys(b); if (ka.length !== kb.length) return false;
+  for (const k of ka) if (!(k in b) || !deepEq(a[k], b[k])) return false;
+  return true;
+}
+const hasIds = (arr) => arr.length > 0 && arr.every((x) => isObj(x) && x.id != null);
+function mergeArr(b = [], l = [], r = []) {
+  const all = [...b, ...l, ...r];
+  if (all.length && all.every((x) => isObj(x) && x.id != null)) {
+    const B = new Map(b.map((x) => [x.id, x])), L = new Map(l.map((x) => [x.id, x])), R = new Map(r.map((x) => [x.id, x]));
+    const out = [];
+    const take = (id) => {
+      const inB = B.has(id), inL = L.has(id), inR = R.has(id);
+      if (inL && inR) return merge3(B.get(id), L.get(id), R.get(id));
+      if (inL && !inR) return inB && deepEq(B.get(id), L.get(id)) ? undefined : L.get(id); // supprimé ailleurs (sauf si modifié ici)
+      if (!inL && inR) return inB ? undefined : R.get(id); // supprimé ici, ou nouveau là-bas
+      return undefined;
+    };
+    const seen = new Set();
+    for (const x of l) { if (seen.has(x.id)) continue; seen.add(x.id); const v = take(x.id); if (v !== undefined) out.push(v); }
+    for (const x of r) { if (seen.has(x.id)) continue; seen.add(x.id); const v = take(x.id); if (v !== undefined) out.push(v); }
+    return out;
+  }
+  // listes sans identifiant (traits d'encre, adresses à supprimer…) : comme des ensembles
+  const key = (x) => (typeof x === 'string' ? 's' + x : JSON.stringify(x));
+  const kb = new Set(b.map(key)), kl = new Set(l.map(key)), kr = new Set(r.map(key));
+  const out = [];
+  for (const x of l) { const k = key(x); if (!(kb.has(k) && !kr.has(k))) out.push(x); }
+  for (const x of r) { const k = key(x); if (!kl.has(k) && !kb.has(k)) out.push(x); }
+  return out;
+}
+export function merge3(b, l, r) {
+  if (deepEq(l, r)) return l;
+  if (deepEq(l, b)) return r;
+  if (deepEq(r, b)) return l;
+  if (isObj(l) && isObj(r)) {
+    const out = {}, bb = isObj(b) ? b : {};
+    for (const k of new Set([...Object.keys(l), ...Object.keys(r)])) {
+      const inL = k in l, inR = k in r;
+      if (inL && inR) { const v = merge3(bb[k], l[k], r[k]); if (v !== undefined) out[k] = v; }
+      else if (inL) { if (!(k in bb) || !deepEq(bb[k], l[k])) out[k] = l[k]; } // retiré là-bas : retiré ici si inchangé
+      else if (!(k in bb)) out[k] = r[k]; // nouveau là-bas
+    }
+    return out;
+  }
+  if (Array.isArray(l) && Array.isArray(r)) return mergeArr(Array.isArray(b) ? b : [], l, r);
+  return l; // même valeur modifiée des deux côtés : cet appareil gagne
+}
