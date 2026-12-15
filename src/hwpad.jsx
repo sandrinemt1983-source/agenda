@@ -14,13 +14,16 @@ export function setFieldValue(f, v) {
   setter.call(f, v);
   f.dispatchEvent(new Event('input', { bubbles: true }));
 }
-export function fillField(f, text) {
+export const isAddField = (f) => f.tagName !== 'TEXTAREA' && /^(\+ )?(nouvelle|nouveau|ajouter)/i.test(f.placeholder || '');
+export const submitField = (f) => f.isConnected && f.value.trim() && f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+// opts.sep : séparateur imposé (' ' pour continuer la même ligne) ; opts.noEnter : l'appelant valide lui-même la ligne « + nouvelle… »
+export function fillField(f, text, opts = {}) {
   const area = f.tagName === 'TEXTAREA';
   const was = f.value;
   const setter = Object.getOwnPropertyDescriptor(area ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set;
-  setter.call(f, was ? `${was}${area ? '\n' : ' '}${text}` : text);
+  setter.call(f, was ? `${was.replace(/\s+$/, '')}${opts.sep || (area ? '\n' : ' ')}${text}` : text);
   f.dispatchEvent(new Event('input', { bubbles: true }));
-  if (!area && !was && /^(\+ )?(nouvelle|nouveau|ajouter)/i.test(f.placeholder || '')) setTimeout(() => f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), 30);
+  if (!opts.noEnter && !was && isAddField(f)) setTimeout(() => submitField(f), 30);
 }
 
 export function useHandwritePad(enabled) {

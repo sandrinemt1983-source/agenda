@@ -105,6 +105,11 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onS
     if (e.pointerType === 'pen') lastPen = Date.now();
     if (e.pointerType === 'touch' && (!allowFinger || Date.now() - lastPen < 1500)) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (cur.current && e.pointerType === 'pen' && cur.current.touch) {
+      // la main s'est posée avant le stylet : on jette le trait de la paume et le stylet écrit normalement
+      cur.current = null;
+      const lc = liveRef.current, x = lc.getContext('2d'); x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, lc.width, lc.height); x.restore();
+    }
     if (cur.current) {
       // 2e doigt juste après le 1er : c'est un geste (annuler à 2 doigts…), pas un trait -> on abandonne le trait commencé
       const c = cur.current;
@@ -124,6 +129,7 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onS
     onStart && onStart();
   };
   const move = (e) => {
+    if (e.pointerType === 'pen') lastPen = Date.now(); // stylet en survol : la main qui se pose ensuite est ignorée
     const c = cur.current; if (!c || c.id !== e.pointerId) return;
     e.preventDefault();
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];

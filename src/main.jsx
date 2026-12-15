@@ -7,7 +7,11 @@ createRoot(document.getElementById('root')).render(<App />);
 // Mode hors-ligne pour la version installée (site autonome uniquement)
 if ('serviceWorker' in navigator && !window.claude && location.protocol === 'https:') {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').then((r) => r.update()).catch(() => {});
+    navigator.serviceWorker.register('./sw.js').then((r) => {
+      r.update();
+      // appli restée ouverte en arrière-plan (tablette) : on vérifie s'il y a une nouvelle version à chaque retour
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') r.update().catch(() => {}); });
+    }).catch(() => {});
   });
   // Nouvelle version publiée : on recharge une fois pour l'afficher tout de suite
   const had = !!navigator.serviceWorker.controller;

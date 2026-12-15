@@ -17,7 +17,7 @@ import { ListsLeft, ListsRight, SearchModal, useReminders } from './extras.jsx';
 import { NotesPage, notebookOf, boardsOf } from './boards.jsx';
 import { ProgressModal } from './progress.jsx';
 import { reconcileSched, schedBaseline } from './schedsync.js';
-import { HandwritePad, useHandwritePad, fillField, setFieldValue } from './hwpad.jsx';
+import { HandwritePad, useHandwritePad, fillField, setFieldValue, isAddField, submitField } from './hwpad.jsx';
 import { SuivisLeft, SuivisRight } from './suivis.jsx';
 import { EvPromptCard, EventSheet, Pomodoro, usePomodoro, MonthCover, TemplatesModal, TocModal, BM_COLORS, PAPERS } from './plus.jsx';
 import { Avatar } from './avatar.jsx';
@@ -549,7 +549,12 @@ export default function App() {
   const pendingInk = useRef([]);
   // Écrire au stylet sur une ligne (tâche, repas, heure, gratitude…) : le texte reconnu va dans le champ
   const fieldTimer = useRef(null), fieldsRef = useRef(() => {});
-  const FIELD_DELAY = 1200; // ms après le dernier trait
+  const FIELD_DELAY = 600; // ms après le dernier trait
+  // ligne « + nouvelle tâche… » : validée seulement quand on a fini d'écrire (sinon « Appeler » puis « maman » = 2 tâches)
+  const addPend = useRef(null);
+  const armAdd = (f, ms) => { clearTimeout(addPend.current?.t); addPend.current = { f, t: setTimeout(() => { addPend.current = null; submitField(f); }, ms) }; };
+  const flushAdd = () => { const a = addPend.current; if (a) { clearTimeout(a.t); addPend.current = null; submitField(a.f); } };
+  const lastFill = useRef(null); // dernier texte posé : les mots suivants sur la même ligne s'y ajoutent
   const fieldsRun = useRef(null);
   fieldsRef.current = () => { if (!fieldsRun.current) fieldsRun.current = fillFields().finally(() => { fieldsRun.current = null; }); return fieldsRun.current; };
   const fillFields = async () => {
@@ -592,7 +597,13 @@ export default function App() {
         try {
           const r = await strokesToText(sts, DW, DH);
           const text = (f.tagName === 'TEXTAREA' ? r.text : r.text.replace(/\n/g, ' ')).trim(); if (!text) continue;
-          fillField(f, text);
+          // même case, même hauteur, quelques secondes après : c'est la suite de la ligne (pas une nouvelle ligne)
+          const ys = sts.flatMap((st) => st.points.map((q) => pr.top + q[1] * pr.height)), gy0 = Math.min(...ys), gy1 = Math.max(...ys), gc = (gy0 + gy1) / 2;
+          const lf = lastFill.current;
+          const same = lf && lf.f === f && Date.now() - lf.t < 8000 && gc > lf.y0 - 6 && gc < lf.y1 + 6 && f.value;
+          fillField(f, text, { noEnter: true, sep: same ? ' ' : undefined });
+          lastFill.current = { f, t: Date.now(), y0: same ? Math.min(lf.y0, gy0) : gy0, y1: same ? Math.max(lf.y1, gy1) : gy1 };
+          if (isAddField(f)) armAdd(f, 1600);
           const used = new Set(sts);
           toast(`« ${text} » écrit dans la ligne ✓`);
           setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).filter((st) => !used.has(st)) } }));
@@ -606,7 +617,7 @@ export default function App() {
   const toText = async () => {
     if (hwBusy) return;
     clearTimeout(fieldTimer.current);
-    if (s0.hwFields !== false) { setHwBusy(true); await fieldsRef.current(); setHwBusy(false); }
+    if (s0.hwFields !== false) { setHwBusy(true); await fieldsRef.current(); flushAdd(); setHwBusy(false); }
     const key = targetPage();
     if (!pendingInk.current.some((p) => p.key === key && (p.st.tool === 'pen' || p.st.tool === 'marker'))) return;
     const mine = pendingInk.current.filter((p) => p.key === key).map((p) => p.st);
@@ -629,7 +640,7 @@ export default function App() {
     setHwBusy(false);
   };
   // en repassant en mode Tactile, l'écriture en attente sur les lignes est convertie tout de suite
-  useEffect(() => { if (mode === 'touch' && s0.hwFields !== false) { clearTimeout(fieldTimer.current); fieldsRef.current(); } }, [mode]);
+  useEffect(() => { if (mode === 'touch' && s0.hwFields !== false) { clearTimeout(fieldTimer.current); fieldsRef.current().then(flushAdd); } }, [mode]);
   const restore = (from, to, label) => {
     const h = hist.current; clearTimeout(fieldTimer.current);
     if (!from.length) { toast(label === 'undo' ? 'Rien à annuler' : 'Rien à rétablir'); return; }
@@ -809,7 +820,7 @@ export default function App() {
         <div className="content"><P ctx={ctx} side={side} /></div>
         <PlacedLayer items={db.placed[key] || []} interactive={mode === 'touch'} selected={selected} setSelected={setSelected}
           onChange={(arr) => setPlaced(key, arr)} onPin={view === 'day' ? pinMood : null} />
-        <InkLayer strokes={db.ink[key]} active={mode === 'pen'} pen={pen} allowFinger={allowFinger} onCommit={(st) => commitStroke(key, st)} onStart={() => clearTimeout(fieldTimer.current)} onErase={(er, m, sz) => eraseStrokes(key, er, m, sz)} />
+        <InkLayer strokes={db.ink[key]} active={mode === 'pen'} pen={pen} allowFinger={allowFinger} onCommit={(st) => commitStroke(key, st)} onStart={() => { clearTimeout(fieldTimer.current); if (addPend.current) armAdd(addPend.current.f, 4000); }} onErase={(er, m, sz) => eraseStrokes(key, er, m, sz)} />
         {!dual && <div className="holes">{Array.from({ length: Math.floor(DH / 26) }, (_, i) => <i key={i} />)}</div>}
       </div>
       </div></div>
