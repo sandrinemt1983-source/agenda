@@ -786,3 +786,18 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 a.ib { text-decoration: none; display: grid; place-items: center; }
 .tb.stale { position: relative; } .tb.stale::after { content: ''; position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: #e46f86; box-shadow: 0 0 0 2px #fff; }
 .pg-in.sync { overflow-y: auto; overscroll-behavior: contain; }
+/* Détails d'un rendez-vous écrit */
+.evcard { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 36; display: flex; align-items: center; gap: 8px; background: #fffdfb; color: #3a2f33; border-radius: 16px; padding: 8px 8px 8px 14px; box-shadow: 0 8px 26px rgba(0,0,0,.22); max-width: calc(100vw - 24px); animation: mcIn .3s ease-out; }
+.evcard .ec-t { font: 500 14px 'Inter'; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.evcard .pri { white-space: nowrap; font-size: 13px; }
+.es-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.es-chips button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 99px; background: #f6eef0; font: 600 13px 'Inter'; color: #4a3b3f; border: 1.5px solid transparent; }
+.es-chips button i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.es-chips button.on { background: #fff; border-color: var(--c, var(--accent)); box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+.es-chips select { padding: 5px 8px; border-radius: 99px; border: 1.5px solid #efe3e6; font: 600 13px 'Inter'; background: #fff; }
+.es-in { width: 100%; padding: 9px 11px; border: 1.5px solid #efe3e6; border-radius: 10px; font-size: 16px; }
+.es-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+.evsheet .sec { margin-top: 12px; }
+.prow .ev-opt { flex: none; font-size: max(11px, 1.4cqh); opacity: .7; padding: 0 2px; }
+.prow .ev-ln { flex: none; font-size: max(11px, 1.4cqh); text-decoration: none; }
+@media print { .evcard { display: none !important; } }

@@ -18,7 +18,7 @@ import { ProgressModal } from './progress.jsx';
 import { reconcileSched, schedBaseline } from './schedsync.js';
 import { HandwritePad, useHandwritePad, fillField } from './hwpad.jsx';
 import { SuivisLeft, SuivisRight } from './suivis.jsx';
-import { Pomodoro, usePomodoro, MonthCover, TemplatesModal, TocModal, BM_COLORS, PAPERS } from './plus.jsx';
+import { EvPromptCard, EventSheet, Pomodoro, usePomodoro, MonthCover, TemplatesModal, TocModal, BM_COLORS, PAPERS } from './plus.jsx';
 import { Avatar } from './avatar.jsx';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
 import { InkLayer, setPressureMode } from './ink.jsx';
@@ -303,16 +303,23 @@ export default function App() {
   };
   // Rendez-vous écrits dans le planning (heures du jour, « 14h Dentiste » dans la semaine) -> événements -> Google Agenda
   const schedPush = useRef(null);
+  const [evCard, setEvCard] = useState(null), [evSheet, setEvSheet] = useState(null);
+  const evOpenRef = useRef(false); evOpenRef.current = !!evSheet;
+  const closeEvSheet = () => { setEvSheet(null); if (gOn && hasToken()) { clearTimeout(schedPush.current); schedPush.current = setTimeout(() => gSync(true), 1500); } };
   useEffect(() => {
     if (!hydrated) return;
     if (!db.settings.schedSync) { hist.current.skip = true; setDb((x) => (x.settings.schedSync ? x : schedBaseline(x))); return; }
     const t = setTimeout(() => {
-      if (reconcileSched(dbRef.current) === dbRef.current) return;
+      const cur = dbRef.current, nx = reconcileSched(cur);
+      if (nx === cur) return;
       hist.current.skip = true; // suit le texte écrit : pas une étape à part
-      setDb((x) => reconcileSched(x));
+      setDb((x) => (x === cur ? nx : reconcileSched(x)));
+      // nouveau rendez-vous écrit : on propose agenda, rappel, adresse, visio (sans prendre le clavier)
+      const fresh = nx.events.filter((e) => e.sched && !cur.events.some((o) => o.id === e.id));
+      if (fresh.length && cur.settings.evAsk !== false) setEvCard({ id: fresh[fresh.length - 1].id, sched: fresh[fresh.length - 1].sched });
       if (!gOn || !hasToken()) return;
       clearTimeout(schedPush.current);
-      schedPush.current = setTimeout(() => gSync(true), 6000);
+      schedPush.current = setTimeout(() => { if (!evOpenRef.current) gSync(true); }, 6000);
     }, 1200);
     return () => clearTimeout(t);
   }, [hydrated, db.days, db.weekNotes, db.settings.schedSync]);
@@ -535,7 +542,7 @@ export default function App() {
     db, setDb, date, setDay, setPlaced, addItem, go, nav: step, readImage, saveFile, toast, dual,
     openDrawer: (tab, pin) => setDrawer({ tab, pin }),
     resetDemo: () => setConfirmReset(true),
-    gs, gSync, gOn, listSel, setListSel, setS, turn, startPomo,
+    gs, gSync, gOn, listSel, setListSel, setS, turn, startPomo, openEv: (ref) => { setEvCard(null); setEvSheet(ref); },
   };
   useReminders(db);
   // Rappel de sauvegarde fichier (une fois par jour au plus, si la dernière date de plus de 7 jours)
@@ -814,6 +821,7 @@ export default function App() {
               <button className={s0.tabDeco !== false ? 'on' : ''} onClick={() => setS({ tabDeco: s0.tabDeco === false })}>🎀 Intercalaires décorés</button>
               <button className={s0.monthCovers !== false ? 'on' : ''} onClick={() => setS({ monthCovers: s0.monthCovers === false })}>📖 Page de garde chaque mois</button>
               <button className={s0.quote !== false ? 'on' : ''} onClick={() => setS({ quote: s0.quote === false })}>💬 Citation du jour</button>
+              <button className={s0.evAsk !== false ? 'on' : ''} onClick={() => setS({ evAsk: s0.evAsk === false })}>📅 Proposer agenda et rappel pour chaque rdv écrit</button>
             </div>
             <div className="sec"><Bell size={14} /> Rappels de rendez-vous</div>
             <div className="opts2">
@@ -925,6 +933,8 @@ export default function App() {
 
       {searchOpen && <SearchModal ctx={ctx} onClose={() => setSearchOpen(false)} />}
       {progOpen && <ProgressModal ctx={ctx} onClose={() => setProgOpen(false)} />}
+      {evCard && !evSheet && <EvPromptCard ctx={ctx} evRef={evCard} onOpen={() => { setEvSheet(evCard); setEvCard(null); }} onClose={() => setEvCard(null)} />}
+      {evSheet && <EventSheet ctx={ctx} evRef={evSheet} onClose={closeEvSheet} />}
       {pomo && <Pomodoro p={pomo} set={setPomo} setDb={setDb} toast={toast} />}
       {mCover && view === 'month' && <MonthCover date={date} font={font.css} onClose={() => setMCover(false)} />}
       {tplOpen && <TemplatesModal ctx={ctx} pageKey={targetPage()} onClose={() => setTplOpen(false)} />}

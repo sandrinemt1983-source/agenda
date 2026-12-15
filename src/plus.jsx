@@ -572,3 +572,73 @@ export function EvLinks({ e }) {
     {isUrl(e.url) && <a className="ev-ln" href={e.url.trim()} target="_blank" rel="noopener noreferrer" title="Rejoindre la visio" onClick={(x) => x.stopPropagation()}>🎥</a>}
   </>;
 }
+
+// ---------------- DÉTAILS D'UN RENDEZ-VOUS ÉCRIT DANS LE PLANNING ----------------
+export const findEv = (db, ref) => ref && (db.events.find((e) => e.id === ref.id) || (ref.sched && db.events.find((e) => e.sched === ref.sched)));
+export function patchEv(setDb, ref, p) {
+  setDb((x) => ({ ...x, events: x.events.map((e) => (e.id === ref.id || (ref.sched && e.sched === ref.sched) ? { ...e, ...p, ...(e.gid && !e.acct ? { dirty: true } : {}) } : e)) }));
+}
+const hhmm = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}h${pad(d.getMinutes())}`; };
+// petite carte qui ne prend pas le clavier : on continue d'écrire, on ouvre les détails si on veut
+export function EvPromptCard({ ctx, evRef, onOpen, onClose }) {
+  const e = findEv(ctx.db, evRef);
+  useEffect(() => { const t = setTimeout(onClose, 15000); return () => clearTimeout(t); }, [evRef]);
+  if (!e) return null;
+  return (
+    <div className="evcard" onPointerDown={(x) => x.stopPropagation()}>
+      <span className="ec-t">📅 <b>{e.title}</b> · {e.allDay ? 'journée' : hhmm(e.start)}</span>
+      <button className="pri" onClick={onOpen}>Agenda, rappel, adresse…</button>
+      <button className="ib" onClick={onClose} aria-label="Plus tard"><X size={15} /></button>
+    </div>
+  );
+}
+const DURS = [[30, '30 min'], [60, '1 h'], [90, '1 h 30'], [120, '2 h'], [180, '3 h']];
+const QUICK_R = [['', 'Aucun'], ['15', '15 min'], ['60', '1 h'], ['1440', '1 jour'], ['2880', '2 jours']];
+export function EventSheet({ ctx, evRef, onClose }) {
+  const { db, setDb, setS } = ctx;
+  const e = findEv(db, evRef);
+  const [loc, setLoc] = useState(e?.location || ''), [url, setUrl] = useState(e?.url || '');
+  if (!e) return null;
+  const set = (p) => patchEv(setDb, evRef, p);
+  const dur = Math.round((+new Date(e.end || e.start) - +new Date(e.start)) / 60e3);
+  const rem = e.remind != null ? String(e.remind) : '';
+  const done = () => {
+    const p = {};
+    if (loc.trim() !== (e.location || '')) p.location = loc.trim();
+    if (url.trim() !== (e.url || '')) { if (url.trim() && !isUrlP(url)) { ctx.toast('Lien de visio : collez l\'adresse complète (https://…)'); return; } p.url = url.trim(); }
+    if (Object.keys(p).length) set(p);
+    onClose(true);
+  };
+  return (
+    <div className="modal" onPointerDown={(x) => x.target === x.currentTarget && done()}>
+      <div className="sheet small evsheet">
+        <div className="dh"><b>📅 {e.title}</b><button onClick={done} aria-label="Fermer"><X size={18} /></button></div>
+        <p className="help">{DAYS_LONG[(new Date(e.start).getDay() + 6) % 7]} {new Date(e.start).getDate()} {MONTHS_LONG[new Date(e.start).getMonth()].toLowerCase()} · {hhmm(e.start)} – {hhmm(e.end || e.start)}</p>
+        <div className="sec">Agenda</div>
+        <div className="es-chips">
+          {calsOf(db).map((c) => <button key={c.id} className={e.ecal === c.id ? 'on' : ''} style={{ '--c': c.color }} onClick={() => { set({ ecal: e.ecal === c.id ? '' : c.id }); setS({ lastCal: c.id }); }}><i />{c.name}</button>)}
+        </div>
+        <div className="sec">Rappel</div>
+        <div className="es-chips">
+          {QUICK_R.map(([v, l]) => <button key={v} className={rem === v ? 'on' : ''} onClick={() => set({ remind: v === '' ? null : +v })}>{v ? '🔔 ' : ''}{l}</button>)}
+          <select value={QUICK_R.some(([v]) => v === rem) ? '' : rem} onChange={(x) => x.target.value && set({ remind: +x.target.value })} aria-label="Autre rappel">
+            <option value="">Autre…</option>{REMINDS.filter(([v]) => v && !QUICK_R.some(([q]) => q === v)).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </div>
+        <div className="sec">Durée</div>
+        <div className="es-chips">
+          {DURS.map(([m, l]) => <button key={m} className={dur === m ? 'on' : ''} onClick={() => set({ end: new Date(+new Date(e.start) + m * 60e3).toISOString() })}>{l}</button>)}
+        </div>
+        <div className="sec">📍 Adresse</div>
+        <input className="es-in" value={loc} placeholder="Adresse du rendez-vous (ouvre le GPS)" onChange={(x) => setLoc(x.target.value)} onBlur={() => loc.trim() !== (e.location || '') && set({ location: loc.trim() })} />
+        <div className="sec">🎥 Lien visio</div>
+        <input className="es-in" type="url" value={url} placeholder="https://meet.google.com/…  ou Zoom, Teams" onChange={(x) => setUrl(x.target.value)} onBlur={() => url.trim() !== (e.url || '') && (!url.trim() || isUrlP(url)) && set({ url: url.trim() })} />
+        <div className="es-foot">
+          <button className="lnk" onClick={() => { setS({ evAsk: false }); onClose(true); ctx.toast('Je ne proposerai plus les détails (réactivable dans Style)'); }}>Ne plus me proposer</button>
+          <button className="pri" onClick={done}>Terminé</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+const isUrlP = (u) => /^https?:\/\/\S+$/i.test((u || '').trim());

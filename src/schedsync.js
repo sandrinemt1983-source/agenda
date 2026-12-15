@@ -55,7 +55,8 @@ export function reconcileSched(db) {
     const s = startOf(v);
     if (e.title !== v.title || +new Date(e.start) !== +s) {
       changed = true;
-      events.push({ ...e, title: v.title, start: s.toISOString(), end: new Date(+s + 36e5).toISOString(), ...(e.gid ? { dirty: true } : {}) });
+      const dur = Math.max(15 * 60e3, (+new Date(e.end || e.start) - +new Date(e.start)) || 36e5); // durée choisie gardée
+      events.push({ ...e, title: v.title, start: s.toISOString(), end: new Date(+s + dur).toISOString(), ...(e.gid ? { dirty: true } : {}) });
     } else events.push(e);
   }
   for (const [key, v] of want) {

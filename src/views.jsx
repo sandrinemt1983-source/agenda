@@ -54,6 +54,7 @@ export function DayLeft({ ctx }) {
   const k = ymd(date), d = db.days[k] || {};
   const evs = eventsOn([...shownEvents(db), ...extraEvents(db, k)], k);
   const mood = d.mood && BY_ID[d.mood];
+  const linked = {}; db.events.forEach((e) => { if (e.sched && e.sched.startsWith(`p|${k}|`)) linked[+e.sched.split('|')[2]] = e; });
   return (
     <div className="pg-in">
       <Head big={date.getDate()} title={DAYS_LONG[(date.getDay() + 6) % 7]} sub={`${MONTHS_LONG[date.getMonth()]} ${date.getFullYear()}`} onPrev={() => nav(-1)} onNext={() => nav(1)} />
@@ -80,7 +81,9 @@ export function DayLeft({ ctx }) {
             <div className="prow" key={h}>
               <span className="hr">{pad(h)}h</span>
               {hev.map((e) => <span key={e.id} className="ev" style={evStyle(db, e)} title={[e.location, e.remind != null ? '🔔 ' + remindLabel(e.remind) : ''].filter(Boolean).join(' · ')}>{fmtTime(e.start)} {e.title}<EvLinks e={e} /></span>)}
-              <input className="hw" value={(d.schedule || {})[h] || ''} onChange={(ev) => setDay(k, { schedule: { ...(d.schedule || {}), [h]: ev.target.value } })} aria-label={`${h}h`} />
+              <input className="hw" value={(d.schedule || {})[h] || ''} onChange={(ev) => setDay(k, { schedule: { ...(d.schedule || {}), [h]: ev.target.value } })} aria-label={`${h}h`} style={linked[h] && evColor(db, linked[h]) ? { borderLeft: `3px solid ${evColor(db, linked[h])}`, paddingLeft: 4 } : undefined} />
+              {linked[h] && <button className="ev-opt" onClick={() => ctx.openEv({ id: linked[h].id, sched: linked[h].sched })} title="Agenda, rappel, adresse, visio" aria-label={`Détails du rendez-vous de ${h}h`}>{linked[h].remind != null ? '🔔' : '⚙︎'}</button>}
+              {linked[h] && <EvLinks e={linked[h]} />}
             </div>
           );
         })}
