@@ -14,6 +14,7 @@ import { Doodle, DOODLE_COLORS } from './items.jsx';
 import { Deco, DECOS, DECO_COLORS, decoItem } from './deco.jsx';
 import { BoardBar, boardsOf } from './boards.jsx';
 import { Pct, MonthGoals, monthGoalItems } from './progress.jsx';
+import { extraEvents, CountdownChips } from './suivis.jsx';
 
 const fmtTime = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}h${pad(d.getMinutes())}`; };
 export const mondayOf = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
@@ -45,7 +46,7 @@ const Label = ({ children }) => <div className="lbl">{children}</div>;
 export function DayLeft({ ctx }) {
   const { db, date, setDay, nav, openDrawer } = ctx;
   const k = ymd(date), d = db.days[k] || {};
-  const evs = eventsOn(db.events, k);
+  const evs = eventsOn([...db.events, ...extraEvents(db, k)], k);
   const mood = d.mood && BY_ID[d.mood];
   return (
     <div className="pg-in">
@@ -60,6 +61,7 @@ export function DayLeft({ ctx }) {
           ))}
         </div>
       </div>
+      <CountdownChips db={db} />
       <Label>Planning</Label>
       {evs.filter((e) => e.allDay).map((e) => <div key={e.id} className="ev allday">{e.title}</div>)}
       <div className="plan">
@@ -122,6 +124,12 @@ export function DayRight({ ctx }) {
         ))}
         <span>{d.water || 0}/8 verres</span>
       </div>
+      <Label>3 gratitudes</Label>
+      <div className="grat">
+        {[0, 1, 2].map((i) => (
+          <label key={i}><span>🌸</span><input className="hw" value={(d.grat || [])[i] || ''} placeholder={i === 0 ? 'Aujourd\'hui, je suis reconnaissante pour…' : ''} onChange={(e) => { const g = [...(d.grat || ['', '', ''])]; g[i] = e.target.value; setDay(k, { grat: g }); }} aria-label={`Gratitude ${i + 1}`} /></label>
+        ))}
+      </div>
       <Label>Bilan du soir</Label>
       <textarea className="hw review lined" value={d.review || ''} placeholder="Ce qui s'est bien passé, ce que je retiens…" onChange={(e) => setDay(k, { review: e.target.value })} />
     </div>
@@ -131,7 +139,7 @@ export function DayRight({ ctx }) {
 // ---------------- SEMAINE ----------------
 function WeekBox({ ctx, day }) {
   const { db, go } = ctx;
-  const k = ymd(day), evs = eventsOn(db.events, k), d = db.days[k] || {};
+  const k = ymd(day), evs = eventsOn([...db.events, ...extraEvents(db, k)], k), d = db.days[k] || {};
   const isToday = k === ymd(new Date());
   return (
     <div className={'wbox' + (isToday ? ' today' : '')}>
@@ -205,7 +213,7 @@ export function MonthLeft({ ctx }) {
       <div className="mgrid">
         {DAYS_SHORT.map((l, i) => <div key={i} className="mh">{l}</div>)}
         {Array.from({ length: 42 }, (_, i) => {
-          const d = addDays(start, i), k = ymd(d), evs = eventsOn(db.events, k), m = db.days[k]?.mood && BY_ID[db.days[k].mood];
+          const d = addDays(start, i), k = ymd(d), evs = eventsOn([...db.events, ...extraEvents(db, k)], k), m = db.days[k]?.mood && BY_ID[db.days[k].mood];
           return (
             <button key={k} className={'mc' + (d.getMonth() !== date.getMonth() ? ' out' : '') + (k === today ? ' today' : '')} onClick={() => go('day', d)}>
               <span className="dn">{d.getDate()}</span>{m && <span className="me">{m.e}</span>}
@@ -224,15 +232,25 @@ export function MonthRight({ ctx }) {
   const mk = `${date.getFullYear()}-${pad(date.getMonth() + 1)}`;
   const n = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
   const notes = (db.monthNotes || {})[mk] || {};
-  const setN = (p) => setDb((x) => ({ ...x, monthNotes: { ...x.monthNotes, [mk]: { ...notes, ...p } } }));
+  const setN = (p) => setDb((x) => ({ ...x, monthNotes: { ...x.monthNotes, [mk]: { ...((x.monthNotes || {})[mk] || {}), ...p } } }));
+  const last = new Date(date.getFullYear(), date.getMonth() + 1, 0), today = new Date();
+  const [mt, setMt] = useState(today >= new Date(last.getFullYear(), last.getMonth(), last.getDate() - 4) && today <= last ? 'bilan' : 'notes');
   return (
     <div className="pg-in">
       <Label>Suivi d'habitudes du mois</Label>
       <HabitTable ctx={ctx} days={Array.from({ length: n }, (_, i) => new Date(date.getFullYear(), date.getMonth(), i + 1))} letters />
       <Label>Objectifs du mois <Pct done={monthGoalItems(notes).filter((x) => x.done).length} total={monthGoalItems(notes).length} /></Label>
       <MonthGoals notes={notes} setN={setN} />
-      <Label>Notes</Label>
-      <textarea className="hw lined mnotes" value={notes.notes || ''} onChange={(e) => setN({ notes: e.target.value })} aria-label="Notes du mois" />
+      <div className="mtabs">
+        {[['notes', 'Notes'], ['bilan', 'Bilan du mois']].map(([t, l]) => <button key={t} className={'lbl' + (mt === t ? ' on' : '')} onClick={() => setMt(t)}>{l}</button>)}
+      </div>
+      {mt === 'notes' ? <textarea className="hw lined mnotes" value={notes.notes || ''} onChange={(e) => setN({ notes: e.target.value })} aria-label="Notes du mois" /> : (
+        <div className="mbilan">
+          <label><span>✨ Ce qui a marché</span><textarea className="hw lined" value={notes.ok || ''} onChange={(e) => setN({ ok: e.target.value })} /></label>
+          <label><span>🌱 Ce que je garde pour le mois prochain</span><textarea className="hw lined" value={notes.keep || ''} onChange={(e) => setN({ keep: e.target.value })} /></label>
+          <div className="mstars"><span>Mon mois en étoiles</span>{[1, 2, 3, 4, 5].map((i) => <button key={i} aria-label={`${i} étoile(s)`} onClick={() => setN({ stars: notes.stars === i ? 0 : i })}>{i <= (notes.stars || 0) ? '★' : '☆'}</button>)}</div>
+        </div>
+      )}
     </div>
   );
 }
@@ -642,7 +660,9 @@ export function SyncRight({ ctx }) {
   return (
     <div className="pg-in sync">
       <div className="lbl">Sauvegarde du carnet</div>
-      <p className="help">Tout est enregistré automatiquement sur cet appareil. Pour passer de l'iPhone à la tablette Android, exportez le carnet en JSON puis importez-le sur l'autre appareil.</p>
+      <p className="help">Tout est enregistré automatiquement sur cet appareil. Pour une copie de secours, enregistrez un fichier sur la tablette (dossier Téléchargements) : « Importer JSON » le remet en place si besoin.</p>
+      <button className="pri wide" onClick={() => { saveFile(`mon-carnet-${ymd(new Date())}.json`, JSON.stringify(db)); setDb((x) => ({ ...x, settings: { ...x.settings, lastBackup: new Date().toISOString() } })); toast('Copie enregistrée dans Téléchargements ✓'); }}>💾 Sauvegarder sur la tablette</button>
+      <p className="help">{db.settings.lastBackup ? `Dernière sauvegarde fichier : ${new Date(db.settings.lastBackup).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}` : 'Aucune sauvegarde fichier pour le moment.'}</p>
       <div className="sync-act">
         <button className="pri" onClick={() => saveFile('mon-carnet.json', JSON.stringify(db))}><FileJson size={14} /> Exporter JSON</button>
         {canShareFiles() && <button onClick={() => shareFile('mon-carnet.json', JSON.stringify(db), 'application/json', toast)}><Share2 size={14} /> Partager</button>}

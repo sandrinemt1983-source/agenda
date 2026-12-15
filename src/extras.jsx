@@ -11,7 +11,7 @@ export const DEFAULT_LISTS = [
   { id: 'valise', name: 'Valise', emoji: '🧳', items: [] },
   { id: 'cadeaux', name: 'Idées cadeaux', emoji: '🎁', items: [] },
 ];
-const getL = (db) => (db.lists && db.lists.length ? db.lists : DEFAULT_LISTS);
+export const getL = (db) => (db.lists && db.lists.length ? db.lists : DEFAULT_LISTS);
 
 export function ListsLeft({ ctx }) {
   const { db, setDb, listSel, setListSel } = ctx;

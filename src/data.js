@@ -49,6 +49,7 @@ export const TABS = [
   { id: 'shapes', label: 'Formes & Blocs', color: '#bfe1ec' },
   { id: 'stickers', label: '100+ Stickers & Avatars', color: '#cdd3f3' },
   { id: 'notes', label: 'Notes libres', color: '#fbe3c8' },
+  { id: 'suivis', label: 'Suivis & carnets', color: '#f3d9c4' },
   { id: 'lists', label: 'Listes', color: '#d8ecd0' },
   { id: 'budget', label: 'Budget', color: '#f6d1e3' },
   { id: 'sync', label: 'Synchro Agenda', color: '#e5cdf0' },

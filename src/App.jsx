@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2, Cloud, RefreshCw, Type, Search, Bell,
-  Target,
+  Target, Printer, Sun, Moon,
 } from 'lucide-react';
 import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, homeDate, clampRange, holidayEvents } from './data.js';
 import { ymd, uid } from './ics.js';
@@ -15,6 +15,7 @@ import { BudgetLeft, BudgetRight } from './budget.jsx';
 import { ListsLeft, ListsRight, SearchModal, useReminders } from './extras.jsx';
 import { NotesPage, notebookOf, boardsOf } from './boards.jsx';
 import { ProgressModal } from './progress.jsx';
+import { SuivisLeft, SuivisRight } from './suivis.jsx';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
 import { InkLayer } from './ink.jsx';
 import { PlacedLayer } from './items.jsx';
@@ -119,7 +120,7 @@ function Cover({ s, setS, onOpen }) {
       {picking ? (
         <div className="cover-pick">
           {Object.entries(COVERS).map(([id, c]) => (
-            <button key={id} className={s.cover === id ? 'on' : ''} onClick={() => { setS({ cover: id }); setPicking(false); }}>
+            <button key={id} className={s.cover === id ? 'on' : ''} onClick={() => { setS({ cover: id, seasonal: false }); setPicking(false); }}>
               <span className="mini"><CoverArt id={id} /></span>{c.name}
             </button>
           ))}
@@ -299,8 +300,12 @@ export default function App() {
     return () => clearTimeout(t);
   }, [db]);
 
-  const s = db.settings;
-  const th = THEMES[s.theme] || THEMES.rose;
+  const s0 = db.settings;
+  // Thèmes de saison : couleurs selon le mois affiché, couverture selon le mois en cours
+  const SEASON = (m) => (m === 11 || m <= 1 ? 0 : m <= 4 ? 1 : m <= 7 ? 2 : 3);
+  const s = s0.seasonal ? { ...s0, theme: ['lavande', 'rose', 'sauge', 'terracotta'][SEASON(date.getMonth())], cover: ['marbre', 'fleuri', 'arcenciel', 'terracotta'][SEASON(new Date().getMonth())] } : s0;
+  const th0 = THEMES[s.theme] || THEMES.rose;
+  const th = s.dark ? { ...th0, paper: '#2a2427', line: '#4b3f44', soft: '#3b3236', deep: '#f3c9d0', desk: '#171315' } : th0;
   const font = FONTS[s.font] || FONTS.caveat;
   const setS = (p) => setDb((x) => ({ ...x, settings: { ...x.settings, ...p } }));
 
@@ -424,13 +429,22 @@ export default function App() {
     db, setDb, date, setDay, setPlaced, addItem, go, nav: step, readImage, saveFile, toast, dual,
     openDrawer: (tab, pin) => setDrawer({ tab, pin }),
     resetDemo: () => setConfirmReset(true),
-    gs, gSync, gOn, listSel, setListSel, setS,
+    gs, gSync, gOn, listSel, setListSel, setS, turn,
   };
   useReminders(db);
+  // Rappel de sauvegarde fichier (une fois par jour au plus, si la dernière date de plus de 7 jours)
+  useEffect(() => {
+    if (!hydrated) return;
+    const last = db.settings.lastBackup ? new Date(db.settings.lastBackup) : null, today = ymd(new Date());
+    if ((!last || Date.now() - last > 7 * 864e5) && localStorage.getItem('agenda-digital-bk-nag') !== today) {
+      localStorage.setItem('agenda-digital-bk-nag', today);
+      setTimeout(() => toast('💾 Pensez à sauvegarder votre carnet : onglet Synchro › « Sauvegarder sur la tablette »'), 2500);
+    }
+  }, [hydrated]);
 
   const PAGES = {
     day: [DayLeft, DayRight], week: [WeekLeft, WeekRight], month: [MonthLeft, MonthRight],
-    vision: [VisionPage, VisionPage], shapes: [ShapesPage, ShapesPage], stickers: [StickersLeft, AvatarMaker], sync: [SyncLeft, SyncRight], budget: [BudgetLeft, BudgetRight], lists: [ListsLeft, ListsRight], notes: [NotesPage, NotesPage],
+    vision: [VisionPage, VisionPage], shapes: [ShapesPage, ShapesPage], stickers: [StickersLeft, AvatarMaker], sync: [SyncLeft, SyncRight], budget: [BudgetLeft, BudgetRight], lists: [ListsLeft, ListsRight], notes: [NotesPage, NotesPage], suivis: [SuivisLeft, SuivisRight],
   }[view];
 
   // Balayage (mode tactile, page unique ou double)
@@ -527,16 +541,16 @@ export default function App() {
 
   const cssVars = {
     '--paper': th.paper, '--line': th.line, '--accent': th.accent, '--soft': th.soft, '--deep': th.deep, '--desk': th.desk,
-    '--hand': font.css, '--hs': font.scale, '--text': s.textColor,
+    '--hand': font.css, '--hs': font.scale, '--text': s.dark ? '#f1e6e8' : s.textColor,
   };
 
-  if (locked) return <div className="app" style={cssVars}><LockScreen title={s.title} onUnlock={() => setLocked(false)} /></div>;
-  if (!hydrated) return <div className="app" style={cssVars}><p style={{ font: '16px Inter,sans-serif', padding: 24, color: '#6b5a60' }}>Ouverture du carnet…</p></div>;
-  if (!open) return <div className="app" style={cssVars}><Cover s={s} setS={setS} onOpen={() => setOpen(true)} /></div>;
+  if (locked) return <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}><LockScreen title={s.title} onUnlock={() => setLocked(false)} /></div>;
+  if (!hydrated) return <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}><p style={{ font: '16px Inter,sans-serif', padding: 24, color: '#6b5a60' }}>Ouverture du carnet…</p></div>;
+  if (!open) return <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}><Cover s={s} setS={setS} onOpen={() => setOpen(true)} /></div>;
 
   const colors = pen.tool === 'highlighter' ? HL_COLORS : PEN_COLORS;
   return (
-    <div className={'app' + (full === 'immersif' ? ' immersif' : '')} style={cssVars}>
+    <div className={'app' + (full === 'immersif' ? ' immersif' : '') + (s.dark ? ' dark' : '')} style={cssVars}>
       <header className="bar scroll">
         <button className="tb" onClick={() => { setOpen(false); setSelected(null); }} title="Fermer le carnet"><BookOpen size={18} /><span>Fermer</span></button>
         <div className="seg" role="group" aria-label="Mode">
@@ -570,6 +584,8 @@ export default function App() {
         <button className="tb" onClick={() => setDrawer({ tab: 'energie', pin: false })} title="Stickers"><Sticker size={17} /><span>Stickers</span></button>
         <button className="tb" onClick={() => setProgOpen(true)} title="Avancement de mes objectifs"><Target size={17} /><span>Objectifs</span></button>
         <button className="tb" onClick={() => setSearchOpen(true)} title="Rechercher"><Search size={17} /><span>Chercher</span></button>
+        <button className="tb" onClick={() => { setSelected(null); setDrawer(null); setTimeout(() => window.print(), 50); }} title="Imprimer ou enregistrer en PDF les pages affichées"><Printer size={17} /><span>PDF</span></button>
+        <button className="tb" onClick={() => setS({ dark: !s0.dark })} title={s0.dark ? 'Mode clair' : 'Mode sombre'}>{s0.dark ? <Sun size={17} /> : <Moon size={17} />}</button>
         <button className="tb" onClick={() => setSettings(true)} title="Personnaliser"><Palette size={17} /><span>Style</span></button>
         <button className="tb" onClick={toggleFull} title={full ? 'Quitter le plein écran' : 'Plein écran'}>{full ? <Minimize2 size={17} /> : <Maximize2 size={17} />}<span>{full ? 'Réduire' : 'Plein écran'}</span></button>
       </header>
@@ -630,7 +646,7 @@ export default function App() {
             <div className="sec">Couverture</div>
             <div className="covers">
               {Object.entries(COVERS).map(([id, c]) => (
-                <button key={id} className={s.cover === id ? 'on' : ''} onClick={() => setS({ cover: id })}><span className="mini"><CoverArt id={id} /></span>{c.name}</button>
+                <button key={id} className={s.cover === id ? 'on' : ''} onClick={() => setS({ cover: id, seasonal: false })}><span className="mini"><CoverArt id={id} /></span>{c.name}</button>
               ))}
             </div>
             <label className="row"><span>Titre</span><input value={s.title} onChange={(e) => setS({ title: e.target.value })} /></label>
@@ -652,10 +668,16 @@ export default function App() {
             <div className="opts2">
               {Object.entries(FONTS).map(([id, f]) => <button key={id} className={s.font === id ? 'on' : ''} style={{ fontFamily: f.css, fontSize: 18 * f.scale }} onClick={() => setS({ font: id })}>{f.name}</button>)}
             </div>
+            <div className="sec">Ambiance</div>
+            <div className="opts2">
+              <button className={s0.dark ? 'on' : ''} onClick={() => setS({ dark: !s0.dark })}>🌙 Mode sombre</button>
+              <button className={s0.seasonal ? 'on' : ''} onClick={() => setS({ seasonal: !s0.seasonal })}>🍂 Thèmes de saison</button>
+            </div>
+            {s0.seasonal && <p className="help">Les couleurs changent avec le mois affiché (hiver lavande, printemps rose, été sauge, automne terracotta) et la couverture avec la saison. Désactivez pour revenir à votre thème.</p>}
             <div className="sec">Thème couleur</div>
             <div className="opts2">
               {Object.entries(THEMES).map(([id, t]) => (
-                <button key={id} className={s.theme === id ? 'on' : ''} onClick={() => setS({ theme: id })}>
+                <button key={id} className={s.theme === id ? 'on' : ''} onClick={() => setS({ theme: id, seasonal: false })}>
                   <span className="dots"><i style={{ background: t.accent }} /><i style={{ background: t.soft }} /><i style={{ background: t.paper }} /></span>{t.name}
                 </button>
               ))}
