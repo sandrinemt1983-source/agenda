@@ -398,7 +398,8 @@ export default function App() {
     for (const [key, strokes] of Object.entries(byKey)) {
       const page = document.querySelector(`.page[data-key="${CSS.escape(key)}"]`); if (!page) continue;
       const pr = page.getBoundingClientRect();
-      const fields = [...page.querySelectorAll('.content input')].filter((f) => !f.readOnly && !f.disabled && /^(text|search|tel|email|)$/.test(f.getAttribute('type') || '') && f.offsetParent);
+      const fields = [...page.querySelectorAll('.content input, .content textarea')].filter((f) => !f.readOnly && !f.disabled && f.offsetParent
+        && (f.tagName === 'TEXTAREA' ? !f.closest('.notes-in, .sync') : /^(text|search|tel|email|)$/.test(f.getAttribute('type') || '')));
       const groups = new Map();
       const rects = fields.map((el) => ({ el, r: el.getBoundingClientRect() }));
       for (const st of strokes) {
@@ -410,7 +411,7 @@ export default function App() {
         let best = null, bestK = 0;
         for (const { el, r } of rects) {
           if (x1 < r.left - 12 || x0 > r.right + 40) continue;
-          if (h > Math.max(r.height * 5, 120)) continue; // grand dessin : on n'y touche pas
+          if (el.tagName === 'TEXTAREA' ? h > 90 : h > Math.max(r.height * 5, 120)) continue; // grand dessin : on n'y touche pas
           const ov = Math.min(y1, r.bottom + 6) - Math.max(y0, r.top - 6);
           const k = ov / Math.min(h, r.height + 12);
           if (k > bestK) { bestK = k; best = el; }
@@ -430,12 +431,13 @@ export default function App() {
       for (const [f, sts] of groups) {
         try {
           const r = await strokesToText(sts, pageW, pageH);
-          const text = r.text.replace(/\n/g, ' ').trim(); if (!text) continue;
+          const area = f.tagName === 'TEXTAREA';
+          const text = (area ? r.text : r.text.replace(/\n/g, ' ')).trim(); if (!text) continue;
           const was = f.value;
-          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-          setter.call(f, was ? `${was} ${text}` : text);
+          const setter = Object.getOwnPropertyDescriptor(area ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set;
+          setter.call(f, was ? `${was}${area ? '\n' : ' '}${text}` : text);
           f.dispatchEvent(new Event('input', { bubbles: true }));
-          if (!was && /^(\+ )?(nouvelle|nouveau|ajouter)/i.test(f.placeholder || '')) setTimeout(() => f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), 30);
+          if (!area && !was && /^(\+ )?(nouvelle|nouveau|ajouter)/i.test(f.placeholder || '')) setTimeout(() => f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), 30);
           const used = new Set(sts);
           toast(`« ${text} » écrit dans la ligne ✓`);
           setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).filter((st) => !used.has(st)) } }));
