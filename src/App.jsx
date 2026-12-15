@@ -994,6 +994,7 @@ export default function App() {
               <button className={s0.monthCovers !== false ? 'on' : ''} onClick={() => setS({ monthCovers: s0.monthCovers === false })}>📖 Page de garde chaque mois</button>
               <button className={s0.quote !== false ? 'on' : ''} onClick={() => setS({ quote: s0.quote === false })}>💬 Citation du jour</button>
               <button className={s0.evAsk !== false ? 'on' : ''} onClick={() => setS({ evAsk: s0.evAsk === false })}>📅 Proposer agenda et rappel pour chaque rdv écrit</button>
+              <button className={s0.carryOver !== false ? 'on' : ''} onClick={() => setS({ carryOver: s0.carryOver === false })}>↪ Reporter les tâches non faites sur les jours suivants</button>
             </div>
             <div className="sec"><Bell size={14} /> Rappels de rendez-vous</div>
             <div className="opts2">

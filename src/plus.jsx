@@ -65,6 +65,22 @@ export function dayTasks(db, k) {
 }
 
 // ---------------- REPORT DES TÂCHES ----------------
+// Report automatique : les tâches non cochées des jours précédents (30 jours max) s'affichent sur les jours suivants,
+// jusqu'à aujourd'hui. Rien n'est copié : la tâche reste dans son jour d'origine (pas de doublon entre appareils).
+export function carriedTodos(db, k) {
+  if (db.settings.carryOver === false) return [];
+  const today = ymd(new Date()); if (k > today) return [];
+  const min = ymd(addDays(parseYmd(k), -30)), out = [];
+  for (const [d, day] of Object.entries(db.days || {})) {
+    if (d >= k || d < min) continue;
+    for (const t of day.todos || []) if (!t.done && !t.noCarry && (t.text || '').trim()) out.push({ ...t, origin: d });
+  }
+  return out.sort((a, b) => (a.origin < b.origin ? -1 : a.origin > b.origin ? 1 : 0));
+}
+export const patchTodo = (setDb, d, id, p) => setDb((x) => ({ ...x, days: { ...x.days, [d]: { ...(x.days[d] || {}), todos: (x.days[d]?.todos || []).map((t) => (t.id === id ? { ...t, ...p } : t)) } } }));
+const JC = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
+export const originLabel = (d) => { const x = parseYmd(d); return `${JC[x.getDay()]} ${x.getDate()}`; };
+
 export function moveTodos(setDb, k, ids, toast) {
   const nk = ymd(addDays(parseYmd(k), 1));
   setDb((x) => {

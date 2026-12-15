@@ -18,7 +18,7 @@ import { Pct, MonthGoals, monthGoalItems } from './progress.jsx';
 import { extraEvents, CountdownChips } from './suivis.jsx';
 import { clearSchedSource } from './schedsync.js';
 import { expandOn, RRULES, rruleLabel, isPreset } from './recur.js';
-import { shownEvents, evColor, CalFilter, CalManager, calsOf, REMINDS, remindLabel, EvLinks, mapsLink, isUrl, QuoteOfDay, recurOn, recurLabel, FREQS, moveTodos, WeekStrip, SubChips, stickerSpec, resolveSpec, pushRecent, toggleFav, specKey, RecurCustom } from './plus.jsx';
+import { shownEvents, evColor, CalFilter, CalManager, calsOf, REMINDS, remindLabel, EvLinks, mapsLink, isUrl, QuoteOfDay, recurOn, recurLabel, FREQS, moveTodos, WeekStrip, SubChips, stickerSpec, resolveSpec, pushRecent, toggleFav, specKey, RecurCustom, carriedTodos, patchTodo, originLabel } from './plus.jsx';
 import { ItemBody } from './items.jsx';
 
 // couleur de l'agenda (Personnel, Travail…)
@@ -101,6 +101,7 @@ export function DayRight({ ctx }) {
   const top3 = d.top3 || ['', '', ''];
   const todos = d.todos || [];
   const recs = recurOn(db, k), recDone = d.recDone || {};
+  const carried = carriedTodos(db, k);
   const meals = d.meals || {};
   const [nt, setNt] = useState('');
   const [menu, setMenu] = useState(null);
@@ -127,7 +128,7 @@ export function DayRight({ ctx }) {
             <input className="hw" value={t} onChange={(e) => { const n = [...top3]; n[i] = e.target.value; setDay(k, { top3: n }); }} aria-label={`Priorité ${i + 1}`} /></div>
         ))}
       </div>
-      <Label>To-do list <Pct done={todos.filter((x) => x.done).length + recs.filter((r) => recDone[r.id]).length} total={todos.length + recs.length} />
+      <Label>To-do list <Pct done={todos.filter((x) => x.done).length + recs.filter((r) => recDone[r.id]).length} total={todos.length + recs.length + carried.length} />
         {left.length > 0 && <button className="lbl-btn" onClick={() => moveTodos(setDb, k, left.map((t) => t.id), toast)} title="Reporter les tâches non faites à demain">↪ {isPast ? 'Reporter' : 'À demain'} ({left.length})</button>}
       </Label>
       <div className="todos">
@@ -161,6 +162,14 @@ export function DayRight({ ctx }) {
               </div>
             )}
           </React.Fragment>
+        ))}
+        {carried.map((t) => (
+          <div key={'c' + t.id} className="todo carry">
+            <button className="cb" aria-label="Cocher" onClick={() => { patchTodo(setDb, t.origin, t.id, { done: true, doneOn: k }); toast('Tâche faite ✓'); }} />
+            <input className="hw" value={t.text} onChange={(e) => patchTodo(setDb, t.origin, t.id, { text: e.target.value })} aria-label="Tâche reportée" />
+            <span className="tag from" title={`Pas encore faite : notée le ${originLabel(t.origin)}`}>↪ {originLabel(t.origin)}</span>
+            <button className="rm" aria-label="Ne plus reporter" title="Ne plus reporter cette tâche (elle reste sur son jour)" onClick={() => { patchTodo(setDb, t.origin, t.id, { noCarry: true }); toast('Elle ne sera plus reportée'); }}><X size={12} /></button>
+          </div>
         ))}
         <div className="todo add">
           <button className="cb" onClick={addTodo} aria-label="Ajouter"><Plus size={12} /></button>

@@ -863,3 +863,5 @@ a.ib { text-decoration: none; display: grid; place-items: center; }
 .bar.penrow { height: auto; flex-wrap: wrap; row-gap: 6px; padding-top: 6px; padding-bottom: 6px; justify-content: center; }
 .bar.penrow .size { width: 96px; }
 .bar.penrow .tb span { font-size: 12px; }
+.todo.carry { background: color-mix(in srgb, var(--soft, #f6eef0) 55%, transparent); border-radius: 6px; }
+.todo.carry .tag.from { white-space: nowrap; }
