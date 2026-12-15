@@ -9,6 +9,8 @@ import { BY_ID, MoodSticker, Badge } from './items.jsx';
 import { readG, writeG, clientId, googleAvailable, disconnect, extras, addAccount, removeAccount } from './gsync.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
 import { Avatar } from './avatar.jsx';
+import { DOODLES } from './doodles.js';
+import { Doodle, DOODLE_COLORS } from './items.jsx';
 
 const fmtTime = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}h${pad(d.getMinutes())}`; };
 export const mondayOf = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
@@ -291,6 +293,14 @@ export function ShapesPage({ ctx, side }) {
         {Object.keys(TEMPLATES).map((t) => <button key={t} onClick={() => applyT(t)}>{t}</button>)}
       </div>
       <div className="stools">
+        <span className="sl"><Sparkles size={13} /> Doodles</span>
+        {DOODLES.map((d) => (
+          <button key={d.id} className="doodle-btn" title={d.name} aria-label={d.name} onClick={() => addItem(pk, { kind: 'doodle', ref: d.id, color: DOODLE_COLORS[0], w: 30 })}>
+            <Doodle id={d.id} color="currentColor" />
+          </button>
+        ))}
+      </div>
+      <div className="stools">
         <span className="sl"><ShapesIcon size={13} /> Forme</span>
         <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Type de forme">{SHAPE_KINDS.map((k) => <option key={k}>{k}</option>)}</select>
         {SHAPE_FILLS.map((c) => <button key={c} className={'sw' + (fill === c ? ' on' : '')} style={{ background: c }} aria-label={`Couleur ${c}`} onClick={() => setFill(c)} />)}
@@ -306,7 +316,7 @@ export function StickerLibrary({ ctx, compact, onPick, onPinMood, initialTab = '
   const { db, setDb, readImage } = ctx;
   const [tab, setTab] = useState(initialTab);
   const file = useRef(null);
-  const tabs = [...ALL_CATS.map((c) => ({ id: c.id, name: c.name })), { id: 'avatars', name: 'Avatars' }, { id: 'canva', name: 'Mes stickers Canva' }];
+  const tabs = [...ALL_CATS.map((c) => ({ id: c.id, name: c.name })), { id: 'doodles', name: 'Doodles' }, { id: 'avatars', name: 'Avatars' }, { id: 'canva', name: 'Mes stickers Canva' }];
   const importPng = async (e) => {
     const files = [...(e.target.files || [])]; e.target.value = '';
     const added = [];
@@ -331,6 +341,9 @@ export function StickerLibrary({ ctx, compact, onPick, onPinMood, initialTab = '
             {onPinMood && !it.t && <button className="pin" aria-label={`Épingler ${it.l} en humeur du jour`} onClick={() => onPinMood(it.id)}>📌</button>}
           </div>
         ))}
+        {tab === 'doodles' && DOODLES.map((d) => DOODLE_COLORS.slice(0, 2).map((c) => (
+          <button key={d.id + c} className="lib-it" title={d.name} onClick={() => onPick({ kind: 'doodle', ref: d.id, color: c, w: 30 })}><Doodle id={d.id} color={c} /></button>
+        )))}
         {tab === 'avatars' && db.avatar?.photo && (
           <button className="lib-it av" onClick={() => onPick({ kind: 'avatar', cfg: { ...db.avatar }, label: 'Moi', w: 22 })}>
             <Avatar cfg={db.avatar} /><span>Mon avatar</span>

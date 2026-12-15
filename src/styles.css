@@ -366,3 +366,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .desk input, .desk textarea { touch-action: pan-y; }
 .desk .scroll, .desk .lib-tabs { touch-action: pan-x pan-y; }
 .desk.zoomed input, .desk.zoomed textarea, .desk.zoomed .scroll { touch-action: none; }
+.doodle { width: 100%; }
+.doodle-btn { width: 44px; height: 34px; padding: 4px; display: grid; place-items: center; color: #2b2430; }
+.doodle-btn .doodle { max-height: 26px; width: auto; height: 26px; }
+.lib-it .doodle { width: 80%; margin: auto; }

@@ -2,6 +2,15 @@ import React, { useRef } from 'react';
 import { Minus, Plus, RotateCcw, RotateCw, Trash2, Pin, Square, SquareDashed, Paintbrush, ImagePlus } from 'lucide-react';
 import { ALL_CATS, SHAPE_FILLS } from './data.js';
 import { Avatar } from './avatar.jsx';
+import { DOODLE_BY_ID } from './doodles.js';
+
+export const DOODLE_COLORS = ['#2b2430', '#c25b6e', '#5b6fb5', '#4f8a6a', '#d18b3c', '#8a63c9', '#ffffff'];
+// Doodle dessiné à la main : l'image sert de masque, la couleur est libre
+export function Doodle({ id, color }) {
+  const d = DOODLE_BY_ID[id]; if (!d) return null;
+  const m = `url(${d.src}) center / contain no-repeat`;
+  return <div className="doodle" style={{ aspectRatio: `${1 / d.ar}`, background: color, WebkitMask: m, mask: m }} />;
+}
 
 export const BY_ID = Object.fromEntries(ALL_CATS.flatMap((c) => c.items).map((i) => [i.id, i]));
 
@@ -76,6 +85,7 @@ function Polaroid({ it, onPatch, editable }) {
 export function ItemBody({ it, onPatch, editable }) {
   switch (it.kind) {
     case 'mood': return <MoodSticker m={BY_ID[it.ref]} />;
+    case 'doodle': return <Doodle id={it.ref} color={it.color} />;
     case 'badge': return <Badge b={BY_ID[it.ref]} />;
     case 'avatar': return <div className="avatar-st"><Avatar cfg={it.cfg} />{it.label && <span>{it.label}</span>}</div>;
     case 'image': return <img className="img-st" src={it.src} alt="Sticker" draggable={false} />;
@@ -175,6 +185,9 @@ export function PlacedLayer({ items = [], interactive, selected, setSelected, on
           <button aria-label="Agrandir" onClick={() => patch(sel.id, { w: Math.min(100, sel.w * 1.12) })}><Plus size={16} /></button>
           <button aria-label="Rotation gauche" onClick={() => patch(sel.id, { rot: (sel.rot || 0) - 8 })}><RotateCcw size={16} /></button>
           <button aria-label="Rotation droite" onClick={() => patch(sel.id, { rot: (sel.rot || 0) + 8 })}><RotateCw size={16} /></button>
+          {sel.kind === 'doodle' && (
+            <button aria-label="Couleur du trait" onClick={() => patch(sel.id, { color: DOODLE_COLORS[(DOODLE_COLORS.indexOf(sel.color) + 1) % DOODLE_COLORS.length] })}><Paintbrush size={16} style={{ color: sel.color === '#ffffff' ? '#999' : sel.color }} /></button>
+          )}
           {(sel.kind === 'shape' || sel.kind === 'note') && (
             <button aria-label="Couleur de fond" onClick={() => patch(sel.id, { fill: SHAPE_FILLS[(SHAPE_FILLS.indexOf(sel.fill) + 1) % SHAPE_FILLS.length] })}><Paintbrush size={16} /></button>
           )}
