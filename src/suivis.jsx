@@ -4,7 +4,9 @@ import { MONTHS_LONG, DAYS_LONG } from './data.js';
 import { uid, ymd, pad, parseYmd } from './ics.js';
 import { BY_ID } from './items.jsx';
 import { getL } from './extras.jsx';
-import { Pct } from './progress.jsx';
+import { Pct, weightStats } from './progress.jsx';
+import { Gifts, Subs, PhotoJournal, Retro, dailyPhotos, subsOf } from './plus.jsx';
+import { yearMoney } from './budget.jsx';
 
 // ---------------- SUIVIS & CARNETS ----------------
 export const SECTIONS = [
@@ -14,6 +16,10 @@ export const SECTIONS = [
   { id: 'culture', e: '📚', name: 'Lectures & films' },
   { id: 'rebours', e: '⏳', name: 'Comptes à rebours' },
   { id: 'anniv', e: '🎂', name: 'Anniversaires' },
+  { id: 'cadeaux', e: '🎁', name: 'Idées cadeaux & envies' },
+  { id: 'abos', e: '💳', name: 'Abonnements' },
+  { id: 'photos', e: '📷', name: 'Journal photo' },
+  { id: 'retro', e: '🏆', name: "Rétrospective de l'année" },
   { id: 'coffre', e: '🔐', name: 'Adresses & Wi-Fi' },
 ];
 const secOf = (db) => db.settings.suivi || 'humeur';
@@ -73,12 +79,15 @@ function summary(db, id) {
   if (id === 'culture') return (db.media || []).length ? `${(db.media || []).filter((m) => m.status === 'fini').length} terminés` : '';
   if (id === 'menage') return '';
   if (id === 'coffre') return db.vault ? '🔒' : '';
+  if (id === 'cadeaux') { const n = (db.gifts || []).reduce((a, p) => a + p.ideas.filter((i) => !i.done).length, 0); return n ? `${n} idée(s)` : ''; }
+  if (id === 'abos') { const l = subsOf(db).filter((x) => !x.end); return l.length ? `${l.length} actif(s)` : ''; }
+  if (id === 'photos') { const n = dailyPhotos(db).length; return n ? `${n} photo(s)` : ''; }
   return '';
 }
 
 export function SuivisRight({ ctx }) {
   const cur = secOf(ctx.db);
-  const S = { humeur: MoodYear, menus: Menus, menage: Chores, culture: Media, rebours: Countdowns, anniv: Birthdays, coffre: Vault }[cur] || MoodYear;
+  const S = { humeur: MoodYear, menus: Menus, menage: Chores, culture: Media, rebours: Countdowns, anniv: Birthdays, coffre: Vault, cadeaux: Gifts, abos: Subs, photos: PhotoJournal, retro: RetroS }[cur] || MoodYear;
   const sec = SECTIONS.find((s) => s.id === cur) || SECTIONS[0];
   return (
     <div className="pg-in suivis">
@@ -441,3 +450,5 @@ function Vault({ ctx }) {
     </>
   );
 }
+
+function RetroS({ ctx }) { return <Retro ctx={ctx} monthTotals={yearMoney} weightStats={weightStats} />; }

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { subActive } from './plus.jsx';
 import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { MONTHS_LONG, FIRST, LAST } from './data.js';
 import { uid, ymd, pad } from './ics.js';
@@ -24,8 +25,20 @@ const num = (v) => { const n = parseFloat(String(v).replace(/\s/g, '').replace('
 function monthTx(b, mk) {
   const own = b.tx.filter((t) => t.date.startsWith(mk));
   const fixed = b.tx.filter((t) => t.fixed && t.date.slice(0, 7) < mk && !(t.until && t.until < mk) && !own.some((o) => o.from === t.id));
-  return [...own, ...fixed.map((t) => ({ ...t, id: t.id + '@' + mk, from: t.id, virtual: true, date: `${mk}-${t.date.slice(8, 10)}` }))]
+  const last = new Date(+mk.slice(0, 4), +mk.slice(5, 7), 0).getDate();
+  const subCat = b.cats.some((c) => c.id === 'abonnements') ? 'abonnements' : (b.cats.find((c) => /abonn/i.test(c.name))?.id || b.cats[b.cats.length - 1]?.id);
+  // abonnements (Suivis › Abonnements) : comptés le jour du prélèvement
+  const subs = (b.subs || []).filter((s) => subActive(s, mk)).map((s) => ({ id: 'sub-' + s.id + '@' + mk, sub: s.id, virtual: true, type: 'out', cat: subCat, label: s.name, amount: s.amount, date: `${mk}-${pad(Math.min(s.day || 1, last))}` }));
+  return [...own, ...fixed.map((t) => ({ ...t, id: t.id + '@' + mk, from: t.id, virtual: true, date: `${mk}-${t.date.slice(8, 10)}` })), ...subs]
     .sort((a, c) => a.date.localeCompare(c.date));
+}
+// Totaux d'une année (rétrospective)
+export function yearMoney(db, y) {
+  const b = getB(db); let inc = 0, out = 0; const cat = {};
+  for (let m = 1; m <= 12; m++) for (const t of monthTx(b, `${y}-${pad(m)}`)) { if (t.type === 'in') inc += t.amount; else { out += t.amount; cat[t.cat] = (cat[t.cat] || 0) + t.amount; } }
+  const top = Object.entries(cat).sort((a, c) => c[1] - a[1])[0];
+  const tc = top && b.cats.find((c) => c.id === top[0]);
+  return { inc, out, topCat: tc ? `${tc.emoji} ${tc.name}` : '' };
 }
 
 function MonthNav({ ctx, year }) {
@@ -107,6 +120,7 @@ function MonthRightB({ ctx }) {
     setF({ ...f, label: '', amount: '', fixed: false });
   };
   const remove = (t) => {
+    if (t.sub) { ctx.toast('Abonnement : modifiez-le ou résiliez-le dans Suivis › Abonnements'); return; }
     if (t.virtual || t.fixed) {
       const base = t.virtual ? t.from : t.id;
       if (!window.confirm('Opération fixe : l\'arrêter à partir de ce mois-ci ? (les mois précédents restent)')) return;
@@ -136,7 +150,7 @@ function MonthRightB({ ctx }) {
         {tx.map((t) => (
           <div key={t.id} className="evi">
             <div className="d"><b>{+t.date.slice(8, 10)}</b><span>{MONTHS_LONG[+t.date.slice(5, 7) - 1].slice(0, 4)}</span></div>
-            <div className="t"><b>{t.type === 'in' ? '💶' : catOf(t.cat)?.emoji || '•'} {t.label}</b><span>{t.type === 'in' ? 'Revenu' : catOf(t.cat)?.name || ''}{t.fixed || t.virtual ? ' · tous les mois' : ''}</span></div>
+            <div className="t"><b>{t.type === 'in' ? '💶' : catOf(t.cat)?.emoji || '•'} {t.label}</b><span>{t.type === 'in' ? 'Revenu' : catOf(t.cat)?.name || ''}{t.sub ? ' · abonnement' : t.fixed || t.virtual ? ' · tous les mois' : ''}</span></div>
             <b className={t.type === 'in' ? 'pos' : 'neg'}>{t.type === 'in' ? '+' : '−'}{eur(t.amount)}</b>
             <button className="ib" aria-label="Supprimer" onClick={() => remove(t)}><Trash2 size={15} /></button>
           </div>

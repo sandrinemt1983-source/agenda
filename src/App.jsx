@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
-  BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2, Cloud, RefreshCw, Type, Search, Bell,
-  Target, Printer, Sun, Moon, PenLine,
+  BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Redo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2, Cloud, RefreshCw, Type, Search, Bell,
+  Target, Printer, Sun, Moon, PenLine, LayoutTemplate, BookMarked,
 } from 'lucide-react';
 import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, homeDate, clampRange, holidayEvents } from './data.js';
 import { ymd, uid } from './ics.js';
@@ -18,6 +18,8 @@ import { ProgressModal } from './progress.jsx';
 import { reconcileSched, schedBaseline } from './schedsync.js';
 import { HandwritePad, useHandwritePad, fillField } from './hwpad.jsx';
 import { SuivisLeft, SuivisRight } from './suivis.jsx';
+import { Pomodoro, usePomodoro, MonthCover, TemplatesModal, TocModal, BM_COLORS, PAPERS } from './plus.jsx';
+import { Avatar } from './avatar.jsx';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
 import { InkLayer, setPressureMode } from './ink.jsx';
 import { PlacedLayer } from './items.jsx';
@@ -101,7 +103,7 @@ function Spiral({ n, vertical = true }) {
   return <div className={'spiral' + (vertical ? '' : ' h')}>{Array.from({ length: n }, (_, i) => <span key={i} className="ring"><i /></span>)}</div>;
 }
 
-function Cover({ s, setS, onOpen }) {
+function Cover({ s, setS, onOpen, avatar }) {
   const [opening, setOpening] = useState(false);
   const [picking, setPicking] = useState(false);
   const st = useRef(null);
@@ -113,7 +115,9 @@ function Cover({ s, setS, onOpen }) {
         onPointerUp={(e) => { if (st.current != null && (st.current - e.clientX > 50 || Math.abs(st.current - e.clientX) < 8) && !e.target.closest('.cv-label')) open(); st.current = null; }}>
         <CoverArt id={s.cover} />
         <Spiral n={16} />
+        {s.coverAvatar && avatar && <div className="cv-me"><Avatar cfg={avatar} /></div>}
         <div className="cv-label" onPointerDown={(e) => e.stopPropagation()}>
+          {s.coverName && <span className="cv-name" style={{ fontFamily: FONTS[s.font].css }}>Carnet de {s.coverName}</span>}
           <input value={s.title} onChange={(e) => setS({ title: e.target.value })} aria-label="Titre du carnet" style={{ fontFamily: FONTS[s.font].css }} />
           <span>2026 – 2027 · organisation & douceur</span>
         </div>
@@ -190,6 +194,17 @@ function useBox(ref, dep) {
 
 export default function App() {
   const [db, setDb] = useState(load);
+  // Annuler / rétablir : instantanés du carnet ; les changements rapprochés (une phrase tapée) forment une seule étape
+  const hist = useRef({ past: [], future: [], prev: null, t: 0, skip: false, force: false, reset: false });
+  const [, setHistN] = useState(0);
+  useEffect(() => {
+    const h = hist.current;
+    if (h.reset) { h.past = []; h.future = []; h.reset = false; h.skip = false; h.prev = db; setHistN((n) => n + 1); return; }
+    if (h.prev === null || h.prev === db || h.skip) { h.skip = false; h.prev = db; return; }
+    const now = Date.now();
+    if (h.force || now - h.t > 600) { h.past.push(h.prev); if (h.past.length > 80) h.past.shift(); h.future = []; setHistN((n) => n + 1); }
+    h.force = false; h.t = now; h.prev = db;
+  }, [db]);
   // Au démarrage : reprend la copie IndexedDB si elle est plus récente (gros carnets, stickers importés)
   const ready = useRef(false);
   const [hydrated, setHydrated] = useState(() => !localStorage.getItem(KEY + '-idb-only'));
@@ -197,11 +212,12 @@ export default function App() {
     persist();
     const lt = +(localStorage.getItem(KEY + '-t') || 0);
     idbGet(KEY).then((rec) => {
-      if (rec && rec.json && (rec.t > lt || !localStorage.getItem(KEY))) setDb(JSON.parse(rec.json));
+      if (rec && rec.json && (rec.t > lt || !localStorage.getItem(KEY))) { hist.current.skip = true; setDb(JSON.parse(rec.json)); }
     }).catch(() => {}).finally(() => { ready.current = true; setHydrated(true); });
   }, []);
-  const [open, setOpen] = useState(false);
-  const [view, setView] = useState('day');
+  const startV = (() => { try { const v = new URLSearchParams(location.search).get('v'); return ['day', 'week', 'month', 'lists', 'budget'].includes(v) ? v : null; } catch { return null; } })();
+  const [open, setOpen] = useState(!!startV);
+  const [view, setView] = useState(startV || 'day');
   const [date, setDate] = useState(homeDate);
   const [mode, setMode] = useState('touch');
   const [pen, setPen] = useState({ tool: 'pen', color: PEN_COLORS[0], size: 2.2 });
@@ -218,6 +234,10 @@ export default function App() {
   const [listSel, setListSel] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [progOpen, setProgOpen] = useState(false);
+  const [tplOpen, setTplOpen] = useState(false);
+  const [tocOpen, setTocOpen] = useState(false);
+  const [mCover, setMCover] = useState(false);
+  const [pomo, setPomo, startPomo] = usePomodoro();
   const [gs, setGs] = useState({ busy: false, step: '', q: null }); // synchro Google
   const dbRef = useRef(null);
   const [full, setFull] = useState(null); // null | 'native' | 'immersif'
@@ -263,6 +283,7 @@ export default function App() {
       // garde les modifications faites pendant la synchro (rare) : on ne remplace que si rien n'a bougé
       if (!out) { setGs({ busy: false, step: '', q: null }); return; }
       // modifications faites pendant la synchro : gardées (elles gagnent)
+      hist.current.reset = true;
       setDb((x) => (x === before ? out : { ...syncMerge(x, out), events: unionEvents(out.events, x.events, before.events) }));
       dbRef.current = out;
       if (!silent) {
@@ -272,6 +293,7 @@ export default function App() {
           if (!go) continue;
           const b2 = dbRef.current;
           const o2 = await syncOneExtra(b2, email, (step) => setGs((g) => ({ ...g, step })));
+          hist.current.reset = true;
           setDb((x) => (x === b2 ? o2 : { ...syncMerge(x, o2), events: unionEvents(o2.events, x.events, b2.events) })); dbRef.current = o2;
         }
         toast('Synchronisé avec Google ✓');
@@ -283,9 +305,10 @@ export default function App() {
   const schedPush = useRef(null);
   useEffect(() => {
     if (!hydrated) return;
-    if (!db.settings.schedSync) { setDb((x) => (x.settings.schedSync ? x : schedBaseline(x))); return; }
+    if (!db.settings.schedSync) { hist.current.skip = true; setDb((x) => (x.settings.schedSync ? x : schedBaseline(x))); return; }
     const t = setTimeout(() => {
       if (reconcileSched(dbRef.current) === dbRef.current) return;
+      hist.current.skip = true; // suit le texte écrit : pas une étape à part
       setDb((x) => reconcileSched(x));
       if (!gOn || !hasToken()) return;
       clearTimeout(schedPush.current);
@@ -293,11 +316,16 @@ export default function App() {
     }, 1200);
     return () => clearTimeout(t);
   }, [hydrated, db.days, db.weekNotes, db.settings.schedSync]);
-  // Quand l'appli passe en arrière-plan, on envoie les changements (sans fenêtre Google)
+  // Synchro automatique entre appareils (sans fenêtre Google) : en passant en arrière-plan, au retour dans l'appli
+  // et toutes les 3 minutes pendant l'utilisation, tant que la connexion Google de l'heure est valide
+  const lastAuto = useRef(0);
+  const autoSync = () => { if (!gOn || !hasToken() || gs.busy || Date.now() - lastAuto.current < 45e3) return; lastAuto.current = Date.now(); gSync(true); };
   useEffect(() => {
-    const v = () => { if (document.visibilityState === 'hidden' && gOn && hasToken()) gSync(true); };
+    const v = () => { if (document.visibilityState === 'hidden') { if (gOn && hasToken()) gSync(true); } else autoSync(); };
     document.addEventListener('visibilitychange', v); return () => document.removeEventListener('visibilitychange', v);
   });
+  useEffect(() => { if (hydrated) { const t = setTimeout(autoSync, 1500); return () => clearTimeout(t); } return undefined; }, [hydrated]);
+  useEffect(() => { const i = setInterval(() => { if (document.visibilityState === 'visible') autoSync(); }, 180e3); return () => clearInterval(i); });
   const [hwTarget, setHwTarget] = useHandwritePad(db.settings.hwFields !== false);
   const toast = useCallback((m) => { setToastMsg(m); clearTimeout(toast.t); toast.t = setTimeout(() => setToastMsg(''), 2400); }, []);
   const saveFile = useSaveFile(setFileModal, toast);
@@ -384,6 +412,7 @@ export default function App() {
   const targetPage = () => (lastPage.current && visibleKeys.includes(lastPage.current) ? lastPage.current : visibleKeys[visibleKeys.length - 1]);
 
   const commitStroke = (key, st) => {
+    hist.current.force = true; // chaque trait = une étape
     setDb((x) => ({ ...x, ink: { ...x.ink, [key]: [...(x.ink[key] || []), st] } }));
     history.current.push(key); lastPage.current = key;
     pendingInk.current.push({ key, st });
@@ -487,18 +516,17 @@ export default function App() {
   };
   // en repassant en mode Tactile, l'écriture en attente sur les lignes est convertie tout de suite
   useEffect(() => { if (mode === 'touch' && s0.hwFields !== false) { clearTimeout(fieldTimer.current); fieldsRef.current(); } }, [mode]);
-  const undo = () => {
-    const last = history.current[history.current.length - 1];
-    if (last && last.hw) { // annule la conversion : l'écriture revient, le texte disparaît
-      history.current.pop();
-      setDb((x) => ({ ...x, ink: { ...x.ink, [last.key]: [...(x.ink[last.key] || []), ...last.strokes] }, placed: { ...x.placed, [last.key]: (x.placed[last.key] || []).filter((i) => i.id !== last.itemId) } }));
-      last.strokes.forEach((st) => pendingInk.current.push({ key: last.key, st }));
-      return;
-    }
-    if (last && last.erased) { history.current.pop(); setPlaced(last.key, (cur) => [...cur, ...last.erased]); return; }
-    const key = history.current.pop() || targetPage();
-    setDb((x) => ({ ...x, ink: { ...x.ink, [key]: (x.ink[key] || []).slice(0, -1) } }));
+  const restore = (from, to, label) => {
+    const h = hist.current; clearTimeout(fieldTimer.current);
+    if (!from.length) { toast(label === 'undo' ? 'Rien à annuler' : 'Rien à rétablir'); return; }
+    const snap = from.pop(); to.push(dbRef.current);
+    h.skip = true; h.t = 0; setDb(snap); setHistN((n) => n + 1);
+    // l'écriture en attente de conversion suit l'état rétabli
+    pendingInk.current = pendingInk.current.filter((p) => (snap.ink[p.key] || []).includes(p.st));
+    toast(label === 'undo' ? '↶ Annulé' : '↷ Rétabli');
   };
+  const undo = () => restore(hist.current.past, hist.current.future, 'undo');
+  const redo = () => restore(hist.current.future, hist.current.past, 'redo');
   const clearInk = () => setDb((x) => { const ink = { ...x.ink }; visibleKeys.forEach((k) => delete ink[k]); return { ...x, ink }; });
 
   const pinMood = (ref) => { setDay(ymd(date), { mood: ref }); toast('Humeur du jour épinglée 📌'); };
@@ -507,7 +535,7 @@ export default function App() {
     db, setDb, date, setDay, setPlaced, addItem, go, nav: step, readImage, saveFile, toast, dual,
     openDrawer: (tab, pin) => setDrawer({ tab, pin }),
     resetDemo: () => setConfirmReset(true),
-    gs, gSync, gOn, listSel, setListSel, setS, turn,
+    gs, gSync, gOn, listSel, setListSel, setS, turn, startPomo,
   };
   useReminders(db);
   // Rappel de sauvegarde fichier (une fois par jour au plus, si la dernière date de plus de 7 jours)
@@ -519,6 +547,20 @@ export default function App() {
       setTimeout(() => toast('💾 Pensez à sauvegarder votre carnet : onglet Synchro › « Sauvegarder sur la tablette »'), 2500);
     }
   }, [hydrated]);
+
+  // Page de garde : une fois par mois, à la première ouverture du mois
+  const mkey = `${date.getFullYear()}-${date.getMonth() + 1}`;
+  useEffect(() => {
+    if (!open || view !== 'month' || db.settings.monthCovers === false || (db.settings.mcSeen || {})[mkey]) return;
+    setMCover(true); hist.current.skip = true; setS({ mcSeen: { ...(db.settings.mcSeen || {}), [mkey]: 1 } });
+  }, [open, view, mkey]);
+  const bmDate = dated ? ymd(view === 'week' ? mondayOf(date) : view === 'month' ? new Date(date.getFullYear(), date.getMonth(), 1) : date) : '';
+  const bmHere = (db.bookmarks || []).find((b) => b.view === view && (b.date || '') === bmDate);
+  const toggleBm = () => {
+    if (bmHere) { setDb((x) => ({ ...x, bookmarks: (x.bookmarks || []).filter((b) => b.id !== bmHere.id) })); toast('Marque-page retiré'); return; }
+    setDb((x) => ({ ...x, bookmarks: [...(x.bookmarks || []), { id: uid(), view, date: bmDate, color: BM_COLORS[(x.bookmarks || []).length % BM_COLORS.length], name: '' }] }));
+    toast('🔖 Marque-page ajouté : retrouvez-le dans le Sommaire');
+  };
 
   const PAGES = {
     day: [DayLeft, DayRight], week: [WeekLeft, WeekRight], month: [MonthLeft, MonthRight],
@@ -566,7 +608,28 @@ export default function App() {
   const zUp = (e) => { const g = zg.current; if (!g.pts.delete(e.pointerId)) return; if (g.pts.size) zRebase(); else g.base = null; };
   // Balayage au doigt : événements tactiles (toujours reçus, même si le navigateur fait défiler un élément)
   const ts = useRef(null);
+  // Toucher bref à 2 doigts = annuler, à 3 doigts = rétablir (comme sur les applis de dessin)
+  const tg = useRef(null);
+  const tgStart = (e) => {
+    const now = Date.now();
+    if (!tg.current || e.touches.length === 1) tg.current = { t0: now, max: 0, moved: false, pos: {} };
+    const g = tg.current;
+    if (now - g.t0 > 300) { g.moved = true; return; }
+    for (const t of e.changedTouches) g.pos[t.identifier] = [t.clientX, t.clientY];
+    g.max = Math.max(g.max, e.touches.length);
+  };
+  const tgMove = (e) => {
+    const g = tg.current; if (!g) return;
+    for (const t of e.changedTouches) { const p = g.pos[t.identifier]; if (p && Math.hypot(t.clientX - p[0], t.clientY - p[1]) > 14) g.moved = true; }
+  };
+  const tgEnd = (e) => {
+    const g = tg.current; if (!g || e.touches.length) return;
+    tg.current = null;
+    if (g.moved || g.max < 2 || Date.now() - g.t0 > 450 || zoomRef.current.s > 1) return;
+    if (g.max === 2) undo(); else if (g.max === 3) redo();
+  };
   const tStart = (e) => {
+    tgStart(e);
     ts.current = null;
     if (e.touches.length !== 1 || zoomRef.current.s > 1 || (mode === 'pen' && allowFinger)) return;
     const tg = e.target;
@@ -577,8 +640,9 @@ export default function App() {
     }
     const t = e.touches[0]; ts.current = { x: t.clientX, y: t.clientY, t: Date.now() };
   };
-  const tMove = (e) => { if (e.touches.length > 1) ts.current = null; };
+  const tMove = (e) => { tgMove(e); if (e.touches.length > 1) ts.current = null; };
   const tEnd = (e) => {
+    tgEnd(e);
     const o = ts.current; ts.current = null; if (!o || e.touches.length || zoomRef.current.s > 1) return;
     const t = e.changedTouches[0], dx = t.clientX - o.x, dy = t.clientY - o.y;
     if (Math.abs(dx) > 50 && Math.abs(dy) < Math.abs(dx) * 0.7 && Date.now() - o.t < 900) turn(dx < 0 ? 1 : -1);
@@ -595,7 +659,8 @@ export default function App() {
     const k = (e) => {
       if (!open || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
       if (e.key === 'ArrowRight') turn(1); if (e.key === 'ArrowLeft') turn(-1);
-      if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); undo(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
     };
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
   });
@@ -605,9 +670,10 @@ export default function App() {
     const P = PAGES[side];
     const key = pk(side);
     return (
-      <div key={key + anim} className={'page ' + (side === 0 ? 'left' : 'right') + visionBg + (dual ? ' dualp ' : ' single ') + anim}
+      <div key={key + anim} className={'page ' + (side === 0 ? 'left' : 'right') + visionBg + (s.paper && view !== 'vision' ? ' tex-' + s.paper : '') + (dual ? ' dualp ' : ' single ') + anim}
         style={{ width: pageW, height: pageH }} data-key={key}
         onPointerDown={(e) => { lastPage.current = key; if (!e.target.closest('.item,.itemtools')) setSelected(null); }}>
+        {bmHere && (side === 1 || !dual) && <div className="ribbon" style={{ background: bmHere.color }} title={bmHere.name || 'Marque-page'} />}
         <div className="content"><P ctx={ctx} side={side} /></div>
         <PlacedLayer items={db.placed[key] || []} interactive={mode === 'touch'} selected={selected} setSelected={setSelected}
           onChange={(arr) => setPlaced(key, arr)} onPin={view === 'day' ? pinMood : null} />
@@ -624,7 +690,7 @@ export default function App() {
 
   if (locked) return <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}><LockScreen title={s.title} onUnlock={() => setLocked(false)} /></div>;
   if (!hydrated) return <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}><p style={{ font: '16px Inter,sans-serif', padding: 24, color: '#6b5a60' }}>Ouverture du carnet…</p></div>;
-  if (!open) return <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}><Cover s={s} setS={setS} onOpen={() => setOpen(true)} /></div>;
+  if (!open) return <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}><Cover s={s} setS={setS} avatar={db.avatar} onOpen={() => setOpen(true)} /></div>;
 
   const colors = pen.tool === 'highlighter' ? HL_COLORS : PEN_COLORS;
   return (
@@ -634,6 +700,10 @@ export default function App() {
         <div className="seg" role="group" aria-label="Mode">
           <button className={mode === 'pen' ? 'on' : ''} onClick={() => { setMode('pen'); setSelected(null); }}><PenTool size={16} /><span>Stylet</span></button>
           <button className={mode === 'touch' ? 'on' : ''} onClick={() => setMode('touch')}><Hand size={16} /><span>Tactile</span></button>
+        </div>
+        <div className="seg undo">
+          <button onClick={undo} disabled={!hist.current.past.length} title="Annuler (ou touchez l'écran à 2 doigts)" aria-label="Annuler"><Undo2 size={17} /></button>
+          <button onClick={redo} disabled={!hist.current.future.length} title="Rétablir (ou touchez l'écran à 3 doigts)" aria-label="Rétablir"><Redo2 size={17} /></button>
         </div>
         {mode === 'pen' && (
           <>
@@ -650,7 +720,6 @@ export default function App() {
               </div>
             )}
             <input className="size" type="range" min="1" max={pen.tool === 'highlighter' || pen.tool === 'eraser' ? 40 : 12} step="0.5" value={pen.size} onChange={(e) => setPen((p) => ({ ...p, size: +e.target.value }))} aria-label="Épaisseur" />
-            <button className="tb" onClick={undo} title="Annuler"><Undo2 size={17} /></button>
             <button className="tb" onClick={toText} disabled={hwBusy} title="Convertir mon écriture en texte">{hwBusy ? <RefreshCw size={17} className="spin" /> : <Type size={17} />}<span>Texte</span></button>
             <button className="tb" onClick={clearInk} title="Effacer l'encre des pages visibles"><Trash size={17} /></button>
             <button className={'tb' + (s0.hwFields !== false ? ' on' : '')} onClick={() => { setS({ hwFields: s0.hwFields === false }); toast(s0.hwFields === false ? 'Écrire sur une ligne la remplit en texte ✓' : 'Écriture libre : l\'encre reste dessinée'); }} title="Écrire sur une ligne (tâche, repas, heure…) la remplit en texte"><PenLine size={17} /><span>Lignes → texte</span></button>
@@ -659,8 +728,10 @@ export default function App() {
         )}
         <span className="grow" />
         <button className="tb" onClick={() => go(dated || view === 'budget' ? view : 'day', homeDate())} title="Aujourd'hui"><CalendarHeart size={17} /><span>Aujourd'hui</span></button>
-        {gOn && <button className="tb" onClick={() => gSync()} disabled={gs.busy} title="Synchroniser avec Google">{gs.busy ? <RefreshCw size={17} className="spin" /> : <Cloud size={17} />}<span>Synchro</span></button>}
+        {gOn && <button className={'tb' + (!hasToken() && !gs.busy ? ' stale' : '')} onClick={() => gSync()} disabled={gs.busy} title={hasToken() ? 'Synchronisé automatiquement · toucher pour synchroniser maintenant' : 'Toucher pour reconnecter Google : la synchro repart toute seule pendant 1 h'}>{gs.busy ? <RefreshCw size={17} className="spin" /> : <Cloud size={17} />}<span>Synchro</span></button>}
         <button className="tb" onClick={() => setDrawer({ tab: 'energie', pin: false })} title="Stickers"><Sticker size={17} /><span>Stickers</span></button>
+        <button className="tb" onClick={() => setTocOpen(true)} title="Sommaire et marque-pages"><BookMarked size={17} /><span>Sommaire</span></button>
+        <button className="tb" onClick={() => setTplOpen(true)} title="Modèles de page"><LayoutTemplate size={17} /><span>Modèles</span></button>
         <button className="tb" onClick={() => setProgOpen(true)} title="Avancement de mes objectifs"><Target size={17} /><span>Objectifs</span></button>
         <button className="tb" onClick={() => setSearchOpen(true)} title="Rechercher"><Search size={17} /><span>Chercher</span></button>
         <button className="tb" onClick={() => { setSelected(null); setDrawer(null); setTimeout(() => window.print(), 50); }} title="Imprimer ou enregistrer en PDF les pages affichées"><Printer size={17} /><span>PDF</span></button>
@@ -671,7 +742,8 @@ export default function App() {
       {full === 'immersif' && (
         <div className="fab">
           <button className={mode === 'pen' ? 'on' : ''} onClick={() => { setMode(mode === 'pen' ? 'touch' : 'pen'); setSelected(null); }} title={mode === 'pen' ? 'Mode tactile' : 'Mode stylet'}>{mode === 'pen' ? <PenTool size={18} /> : <Hand size={18} />}</button>
-          {mode === 'pen' && <button onClick={undo} title="Annuler"><Undo2 size={18} /></button>}
+          <button onClick={undo} title="Annuler"><Undo2 size={18} /></button>
+          <button onClick={redo} title="Rétablir"><Redo2 size={18} /></button>
           <button onClick={toggleFull} title="Quitter le plein écran"><Minimize2 size={18} /></button>
         </div>
       )}
@@ -680,7 +752,7 @@ export default function App() {
         <div ref={bookRef} className="book" style={{ width: dual ? pageW * 2 + SPINE + SIDE_W : pageW + SIDE_W + 14, transform: zoom.s > 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : undefined, transformOrigin: '0 0' }}>
           <nav className="toptabs scroll" style={{ height: TAB_H }}>
             {TABS.map((t) => (
-              <button key={t.id} className={view === t.id ? 'on' : ''} style={{ background: t.color }} onClick={() => go(t.id)}>{t.label}</button>
+              <button key={t.id} className={(view === t.id ? 'on' : '') + (s0.tabDeco !== false ? ' tdeco tp' + (TABS.indexOf(t) % 4) : '')} style={{ background: t.color }} onClick={() => go(t.id)}>{s0.tabDeco !== false && <span className="ti">{t.ic}</span>}{t.label}</button>
             ))}
           </nav>
           <div className="spread">
@@ -729,6 +801,20 @@ export default function App() {
               ))}
             </div>
             <label className="row"><span>Titre</span><input value={s.title} onChange={(e) => setS({ title: e.target.value })} /></label>
+            <label className="row"><span>Prénom</span><input value={s0.coverName || ''} placeholder="Carnet de…" onChange={(e) => setS({ coverName: e.target.value })} /></label>
+            <div className="opts2">
+              <button className={s0.coverAvatar ? 'on' : ''} onClick={() => { if (!db.avatar) { toast('Créez d\'abord votre avatar (onglet Stickers & Avatars)'); return; } setS({ coverAvatar: !s0.coverAvatar }); }}>🙂 Mon avatar sur la couverture</button>
+            </div>
+            <div className="sec">Papier</div>
+            <div className="opts2">
+              {Object.entries(PAPERS).map(([id, l]) => <button key={id} className={'paper-b tex-' + (id || 'lisse') + ((s0.paper || '') === id ? ' on' : '')} onClick={() => setS({ paper: id })}>{l}</button>)}
+            </div>
+            <div className="sec">Décor</div>
+            <div className="opts2">
+              <button className={s0.tabDeco !== false ? 'on' : ''} onClick={() => setS({ tabDeco: s0.tabDeco === false })}>🎀 Intercalaires décorés</button>
+              <button className={s0.monthCovers !== false ? 'on' : ''} onClick={() => setS({ monthCovers: s0.monthCovers === false })}>📖 Page de garde chaque mois</button>
+              <button className={s0.quote !== false ? 'on' : ''} onClick={() => setS({ quote: s0.quote === false })}>💬 Citation du jour</button>
+            </div>
             <div className="sec"><Bell size={14} /> Rappels de rendez-vous</div>
             <div className="opts2">
               {[[0, 'Aucun'], [10, '10 min avant'], [30, '30 min avant'], [60, '1 h avant']].map(([m, l]) => (
@@ -839,6 +925,10 @@ export default function App() {
 
       {searchOpen && <SearchModal ctx={ctx} onClose={() => setSearchOpen(false)} />}
       {progOpen && <ProgressModal ctx={ctx} onClose={() => setProgOpen(false)} />}
+      {pomo && <Pomodoro p={pomo} set={setPomo} setDb={setDb} toast={toast} />}
+      {mCover && view === 'month' && <MonthCover date={date} font={font.css} onClose={() => setMCover(false)} />}
+      {tplOpen && <TemplatesModal ctx={ctx} pageKey={targetPage()} onClose={() => setTplOpen(false)} />}
+      {tocOpen && <TocModal ctx={ctx} view={view} date={date} isMarked={!!bmHere} onMark={toggleBm} onMonthCover={() => setMCover(true)} onClose={() => setTocOpen(false)} />}
       {hwTarget && <HandwritePad target={hwTarget} toast={toast} onClose={() => setHwTarget(null)} />}
       {toastMsg && <div className="toast" role="status">{toastMsg}</div>}
     </div>

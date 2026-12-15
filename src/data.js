@@ -42,17 +42,17 @@ export const COVERS = {
 };
 
 export const TABS = [
-  { id: 'day', label: 'Jour', color: '#f7c6c7' },
-  { id: 'week', label: 'Semaine', color: '#fad7b5' },
-  { id: 'month', label: 'Mois', color: '#fbeaa8' },
-  { id: 'vision', label: 'Vision Board', color: '#cfe8c4' },
-  { id: 'shapes', label: 'Formes & Blocs', color: '#bfe1ec' },
-  { id: 'stickers', label: '100+ Stickers & Avatars', color: '#cdd3f3' },
-  { id: 'notes', label: 'Notes libres', color: '#fbe3c8' },
-  { id: 'suivis', label: 'Suivis & carnets', color: '#f3d9c4' },
-  { id: 'lists', label: 'Listes', color: '#d8ecd0' },
-  { id: 'budget', label: 'Budget', color: '#f6d1e3' },
-  { id: 'sync', label: 'Synchro Agenda', color: '#e5cdf0' },
+  { id: 'day', ic: '☀️', label: 'Jour', color: '#f7c6c7' },
+  { id: 'week', ic: '🗓️', label: 'Semaine', color: '#fad7b5' },
+  { id: 'month', ic: '🌙', label: 'Mois', color: '#fbeaa8' },
+  { id: 'vision', ic: '✨', label: 'Vision Board', color: '#cfe8c4' },
+  { id: 'shapes', ic: '🔷', label: 'Formes & Blocs', color: '#bfe1ec' },
+  { id: 'stickers', ic: '🎀', label: '100+ Stickers & Avatars', color: '#cdd3f3' },
+  { id: 'notes', ic: '📝', label: 'Notes libres', color: '#fbe3c8' },
+  { id: 'suivis', ic: '🌿', label: 'Suivis & carnets', color: '#f3d9c4' },
+  { id: 'lists', ic: '✅', label: 'Listes', color: '#d8ecd0' },
+  { id: 'budget', ic: '💰', label: 'Budget', color: '#f6d1e3' },
+  { id: 'sync', ic: '🔄', label: 'Synchro Agenda', color: '#e5cdf0' },
 ];
 
 export const MONTHS = ['JAN', 'FÉV', 'MAR', 'AVR', 'MAI', 'JUIN', 'JUIL', 'AOÛT', 'SEPT', 'OCT', 'NOV', 'DÉC'];

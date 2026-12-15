@@ -27,6 +27,10 @@ export const clientId = () => (GOOGLE_CLIENT_ID || readG().clientId || '').trim(
 export const googleAvailable = () => !window.claude && location.protocol === 'https:' && !location.hostname.endsWith('claude.ai');
 
 let token = null, tokenExp = 0, loader = null;
+// Le jeton (valable 1 h) survit à la fermeture de l'appli : en la rouvrant dans l'heure, la synchro repart toute seule
+const TKEY = 'agenda-digital-gtok';
+try { const t = JSON.parse(localStorage.getItem(TKEY) || 'null'); if (t && t.exp > Date.now() + 60e3) { token = t.t; tokenExp = t.exp; canList = !!t.list; } } catch { /* */ }
+const keepToken = () => { try { localStorage.setItem(TKEY, JSON.stringify({ t: token, exp: tokenExp, list: canList })); } catch { /* */ } };
 export const hasToken = () => !!token && Date.now() < tokenExp - 60e3;
 
 export function loadGis() {
@@ -53,7 +57,7 @@ function getToken() {
         if (r.error) return rej(new Error('Google a refusé la connexion (' + r.error + ')'));
         if (!g.hasGrantedAllScopes(r, ...SCOPES)) return rej(new Error("Cochez bien l'accès à l'agenda ET au stockage de l'appli"));
         canList = g.hasGrantedAllScopes(r, LIST_SCOPE);
-        token = r.access_token; tokenExp = Date.now() + (r.expires_in || 3600) * 1000;
+        token = r.access_token; tokenExp = Date.now() + (r.expires_in || 3600) * 1000; keepToken();
         writeG({ connected: true, scopeV: SCOPE_V });
         res(token);
       },
@@ -65,7 +69,7 @@ function getToken() {
 
 export function disconnect() {
   if (token && window.google?.accounts?.oauth2) window.google.accounts.oauth2.revoke(token, () => {});
-  token = null; tokenExp = 0;
+  token = null; tokenExp = 0; try { localStorage.removeItem(TKEY); } catch { /* */ }
   const { clientId: id } = readG();
   localStorage.removeItem(SKEY);
   if (id) writeG({ clientId: id });
@@ -89,11 +93,25 @@ function fromG(g, cal) {
   const s = allDay ? parseYmd(g.start.date) : new Date(g.start.dateTime);
   const e = allDay ? parseYmd(g.end.date) : new Date(g.end.dateTime);
   const other = cal && !cal.primary;
-  return { id: other ? `g-${cal.id}-${g.id}` : 'g-' + g.id, gid: g.id, ...(other ? { calId: cal.id, cal: cal.summaryOverride || cal.summary || '' } : {}), title: g.summary || 'Sans titre', start: s.toISOString(), end: e.toISOString(), allDay, location: g.location || '', desc: g.description || '', source: 'google' };
+  const ov = g.reminders && !g.reminders.useDefault && g.reminders.overrides?.length ? Math.min(...g.reminders.overrides.map((o) => o.minutes)) : null;
+  const video = g.hangoutLink || g.conferenceData?.entryPoints?.find((p) => p.entryPointType === 'video')?.uri || '';
+  const priv = g.extendedProperties?.private || {};
+  let desc = g.description || '', url = priv.url || video;
+  if (!url) { const m = desc.match(/https?:\/\/\S*(meet|zoom|teams|whereby|webex|visio|jit\.si)\S*/i); if (m) url = m[0]; }
+  if (priv.url && desc.endsWith(priv.url)) desc = desc.slice(0, -priv.url.length).replace(/\s*Visio\s*:\s*$/, '').trim();
+  return {
+    id: other ? `g-${cal.id}-${g.id}` : 'g-' + g.id, gid: g.id, ...(other ? { calId: cal.id, cal: cal.summaryOverride || cal.summary || '' } : {}), title: g.summary || 'Sans titre', start: s.toISOString(), end: e.toISOString(), allDay, location: g.location || '', desc, source: 'google',
+    ...(ov != null ? { remind: ov } : {}), ...(url ? { url } : {}), ...(priv.ecal ? { ecal: priv.ecal } : {}),
+  };
 }
 function toG(e) {
   const s = new Date(e.start); let en = new Date(e.end || +s + 36e5);
-  const base = { summary: e.title, location: e.location || '', description: e.desc || '' };
+  // rappels propres au rendez-vous (Google prévient même appli fermée), lien visio et agenda de couleur conservés
+  const base = {
+    summary: e.title, location: e.location || '', description: [e.desc || '', e.url ? `Visio : ${e.url}` : ''].filter(Boolean).join('\n\n'),
+    reminders: e.remind != null && e.remind !== '' ? { useDefault: false, overrides: [{ method: 'popup', minutes: +e.remind }] } : { useDefault: true },
+    extendedProperties: { private: { ecal: e.ecal || '', url: e.url || '' } },
+  };
   if (e.allDay) { if (en <= s) en = new Date(+s + 864e5); return { ...base, start: { date: ymd(s) }, end: { date: ymd(en) } }; }
   if (en <= s) en = new Date(+s + 36e5);
   return { ...base, start: { dateTime: s.toISOString(), timeZone: tz() }, end: { dateTime: en.toISOString(), timeZone: tz() } };
@@ -147,7 +165,10 @@ async function syncCalendar(db, onStep, skipPush) {
     } while (page);
   }
   // Google fait foi pour les rendez-vous liés (modifiés ou supprimés là-bas)
-  events = [...events.filter((e) => !e.gid || e.acct || !inWin(e) || e.dirty), ...pulled.filter((g) => !events.some((e) => e.dirty && e.gid === g.gid))];
+  // l'agenda de couleur choisi dans le carnet reste attaché au rendez-vous
+  const prevBy = new Map(events.filter((e) => e.gid).map((e) => [e.gid, e]));
+  const kept = pulled.map((g) => { const o = prevBy.get(g.gid); return o && o.ecal && !g.ecal ? { ...g, ecal: o.ecal } : g; });
+  events = [...events.filter((e) => !e.gid || e.acct || !inWin(e) || e.dirty), ...kept.filter((g) => !events.some((e) => e.dirty && e.gid === g.gid))];
   return schedFromGoogle(pre, { ...db, events, gDel: (db.gDel || []).filter((x) => x.startsWith('acct:')) });
 }
 

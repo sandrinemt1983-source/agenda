@@ -151,17 +151,21 @@ export function SearchModal({ ctx, onClose }) {
 export function useReminders(db) {
   const mins = db.settings.remind || 0;
   useEffect(() => {
-    if (!mins || !('Notification' in window) || Notification.permission !== 'granted') return undefined;
+    const any = mins || (db.events || []).some((e) => e.remind != null && e.remind !== '');
+    if (!any || !('Notification' in window) || Notification.permission !== 'granted') return undefined;
     const sent = JSON.parse(localStorage.getItem('agenda-digital-rappels') || '{}');
     const tick = async () => {
       const now = Date.now();
       for (const e of db.events || []) {
-        if (e.allDay || String(e.id).startsWith('ferie-')) continue;
-        const s = new Date(e.start).getTime(), at = s - mins * 60e3;
+        if (String(e.id).startsWith('ferie-')) continue;
+        const m = e.remind != null && e.remind !== '' ? +e.remind : mins; // rappel propre au rendez-vous, sinon celui des réglages
+        if (!m && m !== 0) continue; if (e.allDay && e.remind == null) continue;
+        if (e.remind == null && !mins) continue;
+        const s = new Date(e.start).getTime(), at = s - m * 60e3;
         const key = e.id + '@' + e.start;
-        if (now >= at && now < s && !sent[key]) {
+        if (now >= at && now < Math.max(s, at + 90e3) && !sent[key]) {
           sent[key] = now;
-          const body = `${new Date(e.start).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}${e.location ? ' · ' + e.location : ''}`;
+          const body = `${e.allDay ? new Date(e.start).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }) : new Date(e.start).toLocaleString('fr-FR', { weekday: m >= 1440 ? 'long' : undefined, hour: '2-digit', minute: '2-digit' })}${e.location ? ' · 📍 ' + e.location : ''}${e.url ? ' · 🎥 visio' : ''}`;
           try {
             const reg = await navigator.serviceWorker?.getRegistration();
             if (reg) reg.showNotification(e.title, { body, tag: key, icon: 'icon-192.png', badge: 'icon-192.png' });

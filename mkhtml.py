@@ -60,6 +60,7 @@ site=f'''<!DOCTYPE html>
 </html>'''
 open(f'{S}/index.html','w').write(site)
 json.dump({"id":"./","name":"Mon Agenda 2026/2027","short_name":"Mon Agenda","description":"Agenda digital pastel 2026/2027","start_url":"./","scope":"./","display":"fullscreen","display_override":["fullscreen","standalone"],"background_color":"#efd9d8","theme_color":"#efd9d8","orientation":"any","lang":"fr",
+ "shortcuts":[{"name":"Aujourd'hui","short_name":"Jour","url":"./?v=day","icons":[{"src":"icon-192.png","sizes":"192x192"}]},{"name":"Ma semaine","short_name":"Semaine","url":"./?v=week","icons":[{"src":"icon-192.png","sizes":"192x192"}]},{"name":"Ce mois-ci","short_name":"Mois","url":"./?v=month","icons":[{"src":"icon-192.png","sizes":"192x192"}]},{"name":"Mes listes","short_name":"Listes","url":"./?v=lists","icons":[{"src":"icon-192.png","sizes":"192x192"}]}],
  "icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]},open(f'{S}/manifest.webmanifest','w'),ensure_ascii=False,indent=1)
 open(f'{S}/sw.js','w').write(f'''// Hors-ligne : garde une copie du carnet sur l'appareil
 const CACHE = 'agenda-{ver}';

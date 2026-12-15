@@ -105,12 +105,20 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onS
     if (e.pointerType === 'pen') lastPen = Date.now();
     if (e.pointerType === 'touch' && (!allowFinger || Date.now() - lastPen < 1500)) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (cur.current) return; // un trait est déjà en cours (paume, 2e doigt) : on l'ignore
+    if (cur.current) {
+      // 2e doigt juste après le 1er : c'est un geste (annuler à 2 doigts…), pas un trait -> on abandonne le trait commencé
+      const c = cur.current;
+      if (e.pointerType === 'touch' && c.touch && c.s.tool !== 'eraser' && Date.now() - c.t0 < 450) {
+        cur.current = null;
+        const lc = liveRef.current, x = lc.getContext('2d'); x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, lc.width, lc.height); x.restore();
+      }
+      return; // un trait est déjà en cours (paume, 2e doigt) : on l'ignore
+    }
     e.preventDefault(); e.stopPropagation();
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* */ }
     cur.rect = boxRef.current.getBoundingClientRect();
     const tool = e.pointerType === 'pen' && ((e.buttons & 32) || e.button === 5) ? 'eraser' : pen.tool; // bout gomme du stylet
-    cur.current = { id: e.pointerId, s: { tool, color: pen.color, size: tool === 'eraser' && pen.tool !== 'eraser' ? Math.max(pen.size * 4, 18) : pen.size, points: [pt(e)] } };
+    cur.current = { id: e.pointerId, touch: e.pointerType === 'touch', t0: Date.now(), s: { tool, color: pen.color, size: tool === 'eraser' && pen.tool !== 'eraser' ? Math.max(pen.size * 4, 18) : pen.size, points: [pt(e)] } };
     onStart && onStart();
   };
   const move = (e) => {

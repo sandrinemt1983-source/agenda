@@ -17,7 +17,11 @@ import { BoardBar, boardsOf } from './boards.jsx';
 import { Pct, MonthGoals, monthGoalItems } from './progress.jsx';
 import { extraEvents, CountdownChips } from './suivis.jsx';
 import { clearSchedSource } from './schedsync.js';
+import { shownEvents, evColor, CalFilter, CalManager, calsOf, REMINDS, remindLabel, EvLinks, mapsLink, isUrl, QuoteOfDay, recurOn, recurLabel, FREQS, moveTodos, WeekStrip, SubChips, stickerSpec, resolveSpec, pushRecent, toggleFav, specKey } from './plus.jsx';
+import { ItemBody } from './items.jsx';
 
+// couleur de l'agenda (Personnel, Travail…)
+const evStyle = (db, e) => { const c = evColor(db, e); return c ? { '--evc': c } : undefined; };
 const fmtTime = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}h${pad(d.getMinutes())}`; };
 export const mondayOf = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
@@ -48,7 +52,7 @@ const Label = ({ children }) => <div className="lbl">{children}</div>;
 export function DayLeft({ ctx }) {
   const { db, date, setDay, nav, openDrawer } = ctx;
   const k = ymd(date), d = db.days[k] || {};
-  const evs = eventsOn([...db.events, ...extraEvents(db, k)], k);
+  const evs = eventsOn([...shownEvents(db), ...extraEvents(db, k)], k);
   const mood = d.mood && BY_ID[d.mood];
   return (
     <div className="pg-in">
@@ -63,16 +67,19 @@ export function DayLeft({ ctx }) {
           ))}
         </div>
       </div>
+      <QuoteOfDay ctx={ctx} />
       <CountdownChips db={db} />
+      <SubChips db={db} date={date} />
       <Label>Planning</Label>
-      {evs.filter((e) => e.allDay).map((e) => <div key={e.id} className="ev allday">{e.title}</div>)}
+      <CalFilter ctx={ctx} />
+      {evs.filter((e) => e.allDay).map((e) => <div key={e.id} className="ev allday" style={evStyle(db, e)}>{e.title}<EvLinks e={e} /></div>)}
       <div className="plan">
         {Array.from({ length: 17 }, (_, i) => i + 6).map((h) => {
           const hev = evs.filter((e) => !e.allDay && new Date(e.start).getHours() === h && !(e.sched || '').startsWith('p|'));
           return (
             <div className="prow" key={h}>
               <span className="hr">{pad(h)}h</span>
-              {hev.map((e) => <span key={e.id} className="ev" title={e.location}>{fmtTime(e.start)} {e.title}</span>)}
+              {hev.map((e) => <span key={e.id} className="ev" style={evStyle(db, e)} title={[e.location, e.remind != null ? '🔔 ' + remindLabel(e.remind) : ''].filter(Boolean).join(' · ')}>{fmtTime(e.start)} {e.title}<EvLinks e={e} /></span>)}
               <input className="hw" value={(d.schedule || {})[h] || ''} onChange={(ev) => setDay(k, { schedule: { ...(d.schedule || {}), [h]: ev.target.value } })} aria-label={`${h}h`} />
             </div>
           );
@@ -83,15 +90,31 @@ export function DayLeft({ ctx }) {
 }
 
 export function DayRight({ ctx }) {
-  const { db, date, setDay } = ctx;
+  const { db, date, setDay, setDb, toast } = ctx;
   const k = ymd(date), d = db.days[k] || {};
   const top3 = d.top3 || ['', '', ''];
   const todos = d.todos || [];
+  const recs = recurOn(db, k), recDone = d.recDone || {};
   const meals = d.meals || {};
   const [nt, setNt] = useState('');
+  const [menu, setMenu] = useState(null);
+  const photo = useRef(null);
   const addTodo = () => { if (!nt.trim()) return; setDay(k, { todos: [...todos, { id: uid(), text: nt.trim(), done: false }] }); setNt(''); };
+  const left = todos.filter((t) => !t.done);
+  const isPast = k < ymd(new Date());
+  const makeRecur = (t, freq) => {
+    setDb((x) => ({ ...x, recur: [...(x.recur || []), { id: uid(), text: t.text, freq, start: k }], days: { ...x.days, [k]: { ...(x.days[k] || {}), todos: (x.days[k]?.todos || []).filter((y) => y.id !== t.id), recDone: t.done ? { ...(x.days[k]?.recDone || {}) } : x.days[k]?.recDone } } }));
+    setMenu(null); toast(`🔁 ${FREQS[freq]} ✓`);
+  };
+  const addPhoto = async (e) => {
+    const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
+    const src = await ctx.readImage(f, 700, 'image/jpeg');
+    ctx.setPlaced(`day:${k}:1`, (cur) => [...cur, { id: uid(), kind: 'polaroid', src, caption: '', style: 'polaroid', w: 36, x: 72, y: 74, rot: 4, daily: true }]);
+    toast('📷 Photo du jour collée (en bas de la page) · retrouvez-la dans Suivis › Journal photo');
+  };
   return (
     <div className="pg-in">
+      <WeekStrip ctx={ctx} eventsOn={eventsOn} extraEvents={extraEvents} />
       <Label>Top 3 priorités</Label>
       <div className="top3">
         {top3.map((t, i) => (
@@ -99,15 +122,40 @@ export function DayRight({ ctx }) {
             <input className="hw" value={t} onChange={(e) => { const n = [...top3]; n[i] = e.target.value; setDay(k, { top3: n }); }} aria-label={`Priorité ${i + 1}`} /></div>
         ))}
       </div>
-      <Label>To-do list <Pct done={todos.filter((x) => x.done).length} total={todos.length} /></Label>
+      <Label>To-do list <Pct done={todos.filter((x) => x.done).length + recs.filter((r) => recDone[r.id]).length} total={todos.length + recs.length} />
+        {left.length > 0 && <button className="lbl-btn" onClick={() => moveTodos(setDb, k, left.map((t) => t.id), toast)} title="Reporter les tâches non faites à demain">↪ {isPast ? 'Reporter' : 'À demain'} ({left.length})</button>}
+      </Label>
       <div className="todos">
-        {todos.map((t) => (
-          <div key={t.id} className={'todo' + (t.done ? ' done' : '')}>
-            <button className="cb" aria-label="Cocher" onClick={() => setDay(k, { todos: todos.map((x) => x.id === t.id ? { ...x, done: !x.done } : x) })}>{t.done && <Check size={12} strokeWidth={3} />}</button>
-            <input className="hw" value={t.text} onChange={(e) => setDay(k, { todos: todos.map((x) => x.id === t.id ? { ...x, text: e.target.value } : x) })} />
-            {t.tag && <span className={'tag ' + t.tag}>{t.tag}</span>}
-            <button className="rm" aria-label="Supprimer" onClick={() => setDay(k, { todos: todos.filter((x) => x.id !== t.id) })}><X size={12} /></button>
+        {recs.map((r) => (
+          <div key={'r' + r.id} className={'todo rec' + (recDone[r.id] ? ' done' : '')}>
+            <button className="cb" aria-label="Cocher" onClick={() => setDay(k, { recDone: { ...recDone, [r.id]: !recDone[r.id] } })}>{recDone[r.id] && <Check size={12} strokeWidth={3} />}</button>
+            <input className="hw" value={r.text} onChange={(e) => setDb((x) => ({ ...x, recur: x.recur.map((y) => (y.id === r.id ? { ...y, text: e.target.value } : y)) }))} aria-label="Tâche récurrente" />
+            <span className="tag rec" title={recurLabel(r)}>🔁</span>
+            <button className="rm" aria-label="Arrêter la répétition" onClick={() => {
+              if (!window.confirm(`« ${r.text} » (${recurLabel(r).toLowerCase()})\nArrêter cette tâche à partir de ce jour ? Les jours passés restent cochés.`)) return;
+              setDb((x) => ({ ...x, recur: k <= r.start ? x.recur.filter((y) => y.id !== r.id) : x.recur.map((y) => (y.id === r.id ? { ...y, end: k } : y)) }));
+            }}><X size={12} /></button>
           </div>
+        ))}
+        {todos.map((t) => (
+          <React.Fragment key={t.id}>
+            <div className={'todo' + (t.done ? ' done' : '')}>
+              <button className="cb" aria-label="Cocher" onClick={() => setDay(k, { todos: todos.map((x) => x.id === t.id ? { ...x, done: !x.done } : x) })}>{t.done && <Check size={12} strokeWidth={3} />}</button>
+              <input className="hw" value={t.text} onChange={(e) => setDay(k, { todos: todos.map((x) => x.id === t.id ? { ...x, text: e.target.value } : x) })} />
+              {t.pomos ? <span className="tag pomo-n" title="Pomodoros faits">🍅{t.pomos}</span> : null}
+              {t.from && <span className="tag from" title={`Reportée du ${t.from}`}>↪</span>}
+              {t.tag && <span className={'tag ' + t.tag}>{t.tag}</span>}
+              <button className="more" aria-label="Plus d'options" onClick={() => setMenu(menu === t.id ? null : t.id)}>⋯</button>
+              <button className="rm" aria-label="Supprimer" onClick={() => setDay(k, { todos: todos.filter((x) => x.id !== t.id) })}><X size={12} /></button>
+            </div>
+            {menu === t.id && (
+              <div className="todo-menu">
+                {!t.done && <button onClick={() => { setMenu(null); moveTodos(setDb, k, [t.id], toast); }}>↪ Demain</button>}
+                {!t.done && ctx.startPomo && <button onClick={() => { setMenu(null); ctx.startPomo(k, t); }}>⏱ Pomodoro 25 min</button>}
+                {Object.entries(FREQS).map(([f, l]) => <button key={f} onClick={() => makeRecur(t, f)}>🔁 {f === 'semaine' ? `Chaque ${DAYS_LONG[(date.getDay() + 6) % 7].toLowerCase()}` : f === 'mois' ? `Le ${date.getDate()} du mois` : l}</button>)}
+              </div>
+            )}
+          </React.Fragment>
         ))}
         <div className="todo add">
           <button className="cb" onClick={addTodo} aria-label="Ajouter"><Plus size={12} /></button>
@@ -132,8 +180,9 @@ export function DayRight({ ctx }) {
           <label key={i}><span>🌸</span><input className="hw" value={(d.grat || [])[i] || ''} placeholder={i === 0 ? 'Aujourd\'hui, je suis reconnaissante pour…' : ''} onChange={(e) => { const g = [...(d.grat || ['', '', ''])]; g[i] = e.target.value; setDay(k, { grat: g }); }} aria-label={`Gratitude ${i + 1}`} /></label>
         ))}
       </div>
-      <Label>Bilan du soir</Label>
+      <Label>Bilan du soir <button className="lbl-btn" onClick={() => photo.current.click()}>📷 Photo du jour</button></Label>
       <textarea className="hw review lined" value={d.review || ''} placeholder="Ce qui s'est bien passé, ce que je retiens…" onChange={(e) => setDay(k, { review: e.target.value })} />
+      <input ref={photo} type="file" accept="image/*" hidden onChange={addPhoto} />
     </div>
   );
 }
@@ -141,7 +190,7 @@ export function DayRight({ ctx }) {
 // ---------------- SEMAINE ----------------
 function WeekBox({ ctx, day }) {
   const { db, go } = ctx;
-  const k = ymd(day), evs = eventsOn([...db.events, ...extraEvents(db, k)], k), d = db.days[k] || {};
+  const k = ymd(day), evs = eventsOn([...shownEvents(db), ...extraEvents(db, k)], k), d = db.days[k] || {};
   const isToday = k === ymd(new Date());
   return (
     <div className={'wbox' + (isToday ? ' today' : '')}>
@@ -149,7 +198,7 @@ function WeekBox({ ctx, day }) {
         <b>{DAYS_LONG[(day.getDay() + 6) % 7]}</b> <span>{day.getDate()}</span>
         {d.mood && BY_ID[d.mood] && <span className="me">{BY_ID[d.mood].e}</span>}
       </button>
-      <div className="wev">{evs.filter((e) => !(e.sched || '').startsWith('w|')).slice(0, 3).map((e) => <div key={e.id} className="ev">{e.allDay ? '' : fmtTime(e.start) + ' '}{e.title}</div>)}</div>
+      <div className="wev">{evs.filter((e) => !(e.sched || '').startsWith('w|')).slice(0, 3).map((e) => <div key={e.id} className="ev" style={evStyle(db, e)}>{e.allDay ? '' : fmtTime(e.start) + ' '}{e.title}</div>)}</div>
       <textarea className="hw" value={(db.weekNotes || {})[k] || ''} onChange={(e) => ctx.setDb((x) => ({ ...x, weekNotes: { ...x.weekNotes, [k]: e.target.value } }))} aria-label={`Notes ${k}`} />
     </div>
   );
@@ -212,14 +261,15 @@ export function MonthLeft({ ctx }) {
   return (
     <div className="pg-in">
       <Head title={MONTHS_LONG[date.getMonth()]} sub={String(date.getFullYear())} onPrev={() => ctx.nav(-1)} onNext={() => ctx.nav(1)} />
+      <CalFilter ctx={ctx} />
       <div className="mgrid">
         {DAYS_SHORT.map((l, i) => <div key={i} className="mh">{l}</div>)}
         {Array.from({ length: 42 }, (_, i) => {
-          const d = addDays(start, i), k = ymd(d), evs = eventsOn([...db.events, ...extraEvents(db, k)], k), m = db.days[k]?.mood && BY_ID[db.days[k].mood];
+          const d = addDays(start, i), k = ymd(d), evs = eventsOn([...shownEvents(db), ...extraEvents(db, k)], k), m = db.days[k]?.mood && BY_ID[db.days[k].mood];
           return (
             <button key={k} className={'mc' + (d.getMonth() !== date.getMonth() ? ' out' : '') + (k === today ? ' today' : '')} onClick={() => go('day', d)}>
               <span className="dn">{d.getDate()}</span>{m && <span className="me">{m.e}</span>}
-              {evs.slice(0, 2).map((e) => <span key={e.id} className="mev">{e.title}</span>)}
+              {evs.slice(0, 2).map((e) => <span key={e.id} className="mev" style={evStyle(db, e)}>{e.title}</span>)}
               {evs.length > 2 && <span className="more">+{evs.length - 2}</span>}
             </button>
           );
@@ -343,8 +393,20 @@ export function ShapesPage({ ctx, side }) {
 export function StickerLibrary({ ctx, compact, onPick, onPinMood, initialTab = 'energie' }) {
   const { db, setDb, readImage } = ctx;
   const [tab, setTab] = useState(initialTab);
+  const pick = (it) => { pushRecent(setDb, stickerSpec(db, it)); onPick(it); };
+  const favKeys = new Set((db.stickerFav || []).map(specKey));
+  const specCell = (sp, i) => {
+    const it = resolveSpec(db, sp); if (!it) return null;
+    const fav = favKeys.has(specKey(sp));
+    return (
+      <div key={tab + i} className="lib-cell">
+        <button className={'lib-it spec ' + it.kind} onClick={() => pick(it)}><div className="spec-in"><ItemBody it={{ ...it, id: 'lib' + i }} editable={false} onPatch={() => {}} /></div></button>
+        <button className="pin" aria-label={fav ? 'Retirer des favoris' : 'Ajouter aux favoris'} onClick={() => toggleFav(setDb, sp)}>{fav ? '★' : '☆'}</button>
+      </div>
+    );
+  };
   const file = useRef(null);
-  const tabs = [...ALL_CATS.map((c) => ({ id: c.id, name: c.name })), { id: 'postit', name: 'Post-it' }, { id: 'deco', name: 'Trombones & Washi' }, { id: 'doodles', name: 'Doodles' }, { id: 'avatars', name: 'Avatars' }, { id: 'canva', name: 'Mes stickers Canva' }];
+  const tabs = [{ id: 'fav', name: '★ Favoris' }, { id: 'recent', name: '🕘 Récents' }, ...ALL_CATS.map((c) => ({ id: c.id, name: c.name })), { id: 'postit', name: 'Post-it' }, { id: 'deco', name: 'Trombones & Washi' }, { id: 'doodles', name: 'Doodles' }, { id: 'avatars', name: 'Avatars' }, { id: 'canva', name: 'Mes stickers Canva' }];
   const importPng = async (e) => {
     const files = [...(e.target.files || [])]; e.target.value = '';
     const added = [];
@@ -363,47 +425,51 @@ export function StickerLibrary({ ctx, compact, onPick, onPinMood, initialTab = '
       <button className="import" onClick={() => file.current.click()}><Upload size={15} /> Importer mes stickers Canva (PNG)</button>
       <input ref={file} type="file" accept="image/png,image/*" multiple hidden onChange={importPng} />
       <div className="lib-grid">
+        {tab === 'recent' && (db.stickerRecent || []).map(specCell)}
+        {tab === 'recent' && !(db.stickerRecent || []).length && <p className="hint">Les stickers que vous collez s'affichent ici. Touchez ☆ pour en garder un dans vos favoris.</p>}
+        {tab === 'fav' && (db.stickerFav || []).map(specCell)}
+        {tab === 'fav' && !(db.stickerFav || []).length && <p className="hint">Pas encore de favoris : dans « Récents », touchez ☆ sur un sticker pour l'ajouter ici.</p>}
         {cat && cat.items.map((it) => (
           <div key={it.id} className="lib-cell">
-            <button className="lib-it" onClick={() => onPick(it.t ? { kind: 'badge', ref: it.id, w: 30 } : { kind: 'mood', ref: it.id, w: 24 })}>
+            <button className="lib-it" onClick={() => pick(it.t ? { kind: 'badge', ref: it.id, w: 30 } : { kind: 'mood', ref: it.id, w: 24 })}>
               {it.t ? <Badge b={it} /> : <MoodSticker m={it} />}
             </button>
             {onPinMood && !it.t && <button className="pin" aria-label={`Épingler ${it.l} en humeur du jour`} onClick={() => onPinMood(it.id)}>📌</button>}
           </div>
         ))}
         {tab === 'postit' && POSTIT_SHAPES.flatMap((sh) => POSTIT_COLORS.slice(0, 6).map((c) => (
-          <button key={sh.id + c} className="lib-it pi-cell" title={sh.name} aria-label={`Post-it ${sh.name}`} onClick={() => onPick(postitItem(sh.id, c))}><PostIt it={{ shape: sh.id, fill: c }} editable={false} onText={() => {}} /></button>
+          <button key={sh.id + c} className="lib-it pi-cell" title={sh.name} aria-label={`Post-it ${sh.name}`} onClick={() => pick(postitItem(sh.id, c))}><PostIt it={{ shape: sh.id, fill: c }} editable={false} onText={() => {}} /></button>
         )))}
         {tab === 'deco' && DECOS.map((d) => (
-          <button key={d.id} className="lib-it deco-cell" title={d.name} aria-label={d.name} onClick={() => onPick(decoItem(d))}><Deco id={d.id} uid={'lib-' + d.id} /></button>
+          <button key={d.id} className="lib-it deco-cell" title={d.name} aria-label={d.name} onClick={() => pick(decoItem(d))}><Deco id={d.id} uid={'lib-' + d.id} /></button>
         ))}
         {tab === 'deco' && DECOS.filter((d) => d.id.startsWith('washi') || d.id.startsWith('trombone')).flatMap((d) => DECO_COLORS.filter((c) => c !== d.color).slice(0, 3).map((c) => (
-          <button key={d.id + c} className="lib-it deco-cell" title={d.name} aria-label={d.name} onClick={() => onPick(decoItem(d, c))}><Deco id={d.id} color={c} uid={'lib-' + d.id + c.slice(1)} /></button>
+          <button key={d.id + c} className="lib-it deco-cell" title={d.name} aria-label={d.name} onClick={() => pick(decoItem(d, c))}><Deco id={d.id} color={c} uid={'lib-' + d.id + c.slice(1)} /></button>
         )))}
         {tab === 'doodles' && DOODLES.map((d) => DOODLE_COLORS.slice(0, 2).map((c) => (
-          <button key={d.id + c} className="lib-it" title={d.name} onClick={() => onPick({ kind: 'doodle', ref: d.id, color: c, w: 30 })}><Doodle id={d.id} color={c} /></button>
+          <button key={d.id + c} className="lib-it" title={d.name} onClick={() => pick({ kind: 'doodle', ref: d.id, color: c, w: 30 })}><Doodle id={d.id} color={c} /></button>
         )))}
         {tab === 'avatars' && db.avatar?.photo && (
-          <button className="lib-it av" onClick={() => onPick({ kind: 'avatar', cfg: { ...db.avatar }, label: 'Moi', w: 22 })}>
+          <button className="lib-it av" onClick={() => pick({ kind: 'avatar', cfg: { ...db.avatar }, label: 'Moi', w: 22 })}>
             <Avatar cfg={db.avatar} /><span>Mon avatar</span>
           </button>
         )}
         {tab === 'avatars' && db.avatar?.photo && AVATAR_PRESETS.filter((a) => a.name !== 'Mon look').map((a) => {
           const c = { photo: db.avatar.photo, filter: db.avatar.filter || 0, bg: a.cfg.bg, expr: a.cfg.expr, glasses: a.cfg.glasses, extra: a.cfg.extra };
           return (
-            <button key={'moi-' + a.name} className="lib-it av" onClick={() => onPick({ kind: 'avatar', cfg: c, label: a.name, w: 22 })}>
+            <button key={'moi-' + a.name} className="lib-it av" onClick={() => pick({ kind: 'avatar', cfg: c, label: a.name, w: 22 })}>
               <Avatar cfg={c} /><span>Moi · {a.name}</span>
             </button>
           );
         })}
         {tab === 'avatars' && AVATAR_PRESETS.map((a) => (
-          <button key={a.name} className="lib-it av" onClick={() => onPick({ kind: 'avatar', cfg: a.cfg, label: a.name, w: 22 })}>
+          <button key={a.name} className="lib-it av" onClick={() => pick({ kind: 'avatar', cfg: a.cfg, label: a.name, w: 22 })}>
             <Avatar cfg={a.cfg} /><span>{a.name}</span>
           </button>
         ))}
         {tab === 'canva' && (db.custom || []).map((c) => (
           <div key={c.id} className="lib-cell">
-            <button className="lib-it img" onClick={() => onPick({ kind: 'image', src: c.src, w: 28 })}><img src={c.src} alt="Sticker importé" /></button>
+            <button className="lib-it img" onClick={() => pick({ kind: 'image', src: c.src, w: 28 })}><img src={c.src} alt="Sticker importé" /></button>
             <button className="pin" aria-label="Supprimer de la bibliothèque" onClick={() => { if (window.confirm('Supprimer ce sticker de votre bibliothèque ?\nCeux déjà collés sur les pages restent en place.')) setDb((x) => ({ ...x, custom: x.custom.filter((y) => y.id !== c.id) })); }}><Trash2 size={13} /></button>
           </div>
         ))}
@@ -523,7 +589,10 @@ const canShareFiles = () => { try { return !!(navigator.canShare && navigator.ca
 export function SyncLeft({ ctx }) {
   const { db, setDb, saveFile, toast } = ctx;
   const file = useRef(null);
-  const [f, setF] = useState({ title: '', date: ymd(ctx.date), start: '09:00', end: '10:00', allDay: false, location: '', acct: '' });
+  const blank = { id: null, title: '', date: ymd(ctx.date), start: '09:00', end: '10:00', allDay: false, location: '', acct: '', ecal: db.settings.lastCal || calsOf(db)[0].id, remind: '', url: '' };
+  const [f, setF] = useState(blank);
+  const tm = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const edit = (e) => { setF({ id: e.id, title: e.title, date: ymd(new Date(e.start)), start: tm(e.start), end: tm(e.end || e.start), allDay: !!e.allDay, location: e.location || '', acct: e.acct || '', ecal: e.ecal || '', remind: e.remind != null ? String(e.remind) : '', url: e.url || '' }); };
   const accts = googleAvailable() && readG().connected ? extras() : [];
   const upcoming = [...db.events].filter((e) => new Date(e.end || e.start) >= new Date(Date.now() - 864e5)).sort((a, b) => new Date(a.start) - new Date(b.start)).slice(0, 40);
   const onIcs = async (e) => {
@@ -539,9 +608,16 @@ export function SyncLeft({ ctx }) {
     const [sh, sm] = f.start.split(':').map(Number), [eh, em] = f.end.split(':').map(Number);
     const s = f.allDay ? new Date(y, m - 1, d) : new Date(y, m - 1, d, sh, sm);
     const en = f.allDay ? new Date(y, m - 1, d + 1) : new Date(y, m - 1, d, eh, em);
-    setDb((x) => ({ ...x, events: [...x.events, { id: uid(), title: f.title.trim(), start: s.toISOString(), end: (en > s ? en : new Date(+s + 36e5)).toISOString(), allDay: f.allDay, location: f.location, desc: '', source: 'carnet', ...(f.acct ? { acct: f.acct } : {}) }] }));
-    setF({ ...f, title: '', location: '' });
-    toast('Événement ajouté');
+    if (f.url && !isUrl(f.url)) { toast('Lien de visio : collez l\'adresse complète (https://…)'); return; }
+    const fields = { title: f.title.trim(), start: s.toISOString(), end: (en > s ? en : new Date(+s + 36e5)).toISOString(), allDay: f.allDay, location: f.location.trim(), ecal: f.ecal, url: f.url.trim(), remind: f.remind === '' ? null : +f.remind };
+    if (f.id) {
+      setDb((x) => ({ ...x, events: x.events.map((e) => (e.id === f.id ? { ...e, ...fields, ...(e.gid && !e.acct ? { dirty: true } : {}) } : e)) }));
+      toast('Rendez-vous modifié ✓');
+    } else {
+      setDb((x) => ({ ...x, settings: { ...x.settings, lastCal: f.ecal }, events: [...x.events, { id: uid(), ...fields, desc: '', source: 'carnet', ...(f.acct ? { acct: f.acct } : {}) }] }));
+      toast(f.remind !== '' ? `Événement ajouté · 🔔 ${remindLabel(f.remind)}` : 'Événement ajouté');
+    }
+    setF({ ...blank, ecal: f.ecal, date: f.date });
   };
   return (
     <div className="pg-in sync">
@@ -564,13 +640,25 @@ export function SyncLeft({ ctx }) {
           </select>
         )}
         <label className="ck"><input type="checkbox" checked={f.allDay} onChange={(e) => setF({ ...f, allDay: e.target.checked })} /> Journée</label>
-        <button className="pri" onClick={add}><Plus size={14} /> Ajouter</button>
+        <select value={f.ecal} onChange={(e) => setF({ ...f, ecal: e.target.value })} aria-label="Agenda" style={{ borderLeft: `6px solid ${calsOf(db).find((c) => c.id === f.ecal)?.color || '#ccc'}` }}>
+          <option value="">Sans agenda</option>
+          {calsOf(db).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+        <select value={f.remind} onChange={(e) => setF({ ...f, remind: e.target.value })} aria-label="Rappel">{REMINDS.map(([v, l]) => <option key={v} value={v}>🔔 {l}</option>)}</select>
+        <input className="hw" placeholder="📍 Adresse (ouvre le GPS)" value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} aria-label="Adresse" />
+        <input className="hw" type="url" placeholder="🎥 Lien visio (Meet, Zoom, Teams…)" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} aria-label="Lien visio" />
+        <button className="pri" onClick={add}>{f.id ? <><Check size={14} /> Enregistrer</> : <><Plus size={14} /> Ajouter</>}</button>
+        {f.id && <button onClick={() => setF(blank)}>Annuler</button>}
       </div>
+      <div className="lbl">Mes agendas</div>
+      <CalManager ctx={ctx} />
       <div className="evlist">
         {upcoming.map((e) => (
           <div key={e.id} className="evi">
             <div className="d"><b>{new Date(e.start).getDate()}</b><span>{MONTHS_LONG[new Date(e.start).getMonth()].slice(0, 4)}</span></div>
-            <div className="t"><b>{e.title}</b><span>{e.allDay ? 'Toute la journée' : `${fmtTime(e.start)} – ${fmtTime(e.end)}`}{e.location ? ` · ${e.location}` : ''}{e.source === 'ics' ? ' · importé' : e.source === 'google' ? ` · ${e.cal || 'Google'}` : ''}</span></div>
+            <button className="t ev-edit" onClick={() => edit(e)} title="Modifier (agenda, rappel, adresse, visio)"><b>{evColor(db, e) && <i className="cdot sm" style={{ background: evColor(db, e) }} />}{e.title}</b><span>{e.allDay ? 'Toute la journée' : `${fmtTime(e.start)} – ${fmtTime(e.end)}`}{e.remind != null ? ` · 🔔 ${remindLabel(e.remind)}` : ''}{e.location ? ` · ${e.location}` : ''}{e.source === 'ics' ? ' · importé' : e.source === 'google' ? ` · ${e.cal || 'Google'}` : ''}</span></button>
+            {e.location && <a className="ib" href={mapsLink(e.location)} target="_blank" rel="noopener noreferrer" title="Itinéraire (GPS)" aria-label="Itinéraire">📍</a>}
+            {isUrl(e.url) && <a className="ib" href={e.url.trim()} target="_blank" rel="noopener noreferrer" title="Rejoindre la visio" aria-label="Rejoindre la visio">🎥</a>}
             <a className="ib" href={googleLink(e)} target="_blank" rel="noopener noreferrer" title="Ajouter à Google Agenda" aria-label="Ajouter à Google Agenda"><CalendarPlus size={15} /></a>
             <button className="ib" title="Fichier .ics (iPhone)" aria-label="Fichier .ics pour iPhone" onClick={() => saveFile(`${e.title.replace(/[^\w\- ]+/g, '').trim() || 'evenement'}.ics`, buildICS([e]))}><Download size={15} /></button>
             <button className="ib" aria-label="Supprimer" onClick={() => setDb((x) => ({ ...(e.sched ? clearSchedSource(x, e.sched) : x), events: x.events.filter((y) => y.id !== e.id), gDel: e.gid ? [...(x.gDel || []), e.acct ? `acct:${e.acct}|${e.gid}` : e.calId ? `${e.calId}|${e.gid}` : e.gid] : x.gDel }))}><Trash2 size={15} /></button>

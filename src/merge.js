@@ -30,6 +30,7 @@ const mergeLists = (l, r) => {
   if (!l && !r) return undefined;
   return unionById(l, r).map((x) => { const o = (r || []).find((y) => y.id === x.id); return o && o !== x ? { ...x, items: unionById(x.items, o.items) } : x; });
 };
+const mergeGifts = (l, r) => (!l && !r ? undefined : unionById(l, r).map((x) => { const o = (r || []).find((y) => y.id === x.id); return o && o !== x ? { ...x, ideas: unionById(x.ideas, o.ideas) } : x; }));
 export function syncMerge(local, remote) {
   const habits = unionById(local.habits, remote.habits).map((h) => {
     const o = (remote.habits || []).find((x) => x.id === h.id);
@@ -53,7 +54,12 @@ export function syncMerge(local, remote) {
     birthdays: unionById(local.birthdays, remote.birthdays),
     ...(local.weight || remote.weight ? { weight: { ...remote.weight, ...local.weight, log: unionById(local.weight?.log, remote.weight?.log) } } : {}),
     notebook: unionById(local.notebook, remote.notebook),
+    recur: unionById(local.recur, remote.recur),
+    gifts: mergeGifts(local.gifts, remote.gifts),
+    templates: unionById(local.templates, remote.templates),
+    bookmarks: unionById(local.bookmarks, remote.bookmarks),
+    cals: unionById(local.cals, remote.cals),
     gDel: [...new Set([...(local.gDel || []), ...(remote.gDel || [])])],
-    ...(local.budget || remote.budget ? { budget: { ...remote.budget, ...local.budget, cats: local.budget?.cats || remote.budget?.cats, tx: unionById(local.budget?.tx, remote.budget?.tx) } } : {}),
+    ...(local.budget || remote.budget ? { budget: { ...remote.budget, ...local.budget, cats: local.budget?.cats || remote.budget?.cats, tx: unionById(local.budget?.tx, remote.budget?.tx), subs: unionById(local.budget?.subs, remote.budget?.subs) } } : {}),
   };
 }
