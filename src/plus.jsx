@@ -528,7 +528,12 @@ export const DEFAULT_CALS = [
   { id: 'famille', name: 'Famille', color: '#e39a4f' },
 ];
 export const CAL_COLORS = ['#5fae7b', '#5b8fd8', '#e39a4f', '#e46f86', '#9b7fd1', '#d4b13a', '#4fb3b8', '#8a7a80'];
-export const calsOf = (db) => (db.cals?.length ? db.cals : DEFAULT_CALS);
+// agenda « Santé » : rendez-vous et injections venus du carnet de suivi (via Google Agenda)
+export const SANTE_CAL = { id: 'sante', name: 'Santé', color: '#d6336c' };
+export const calsOf = (db) => {
+  const base = db.cals?.length ? db.cals : DEFAULT_CALS;
+  return !base.some((c) => c.id === 'sante') && db.events?.some((e) => e.ecal === 'sante') ? [...base, SANTE_CAL] : base;
+};
 const hashCol = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return CAL_COLORS[Math.abs(h) % CAL_COLORS.length]; };
 // clé de filtre : agenda du carnet, sinon agenda Google partagé (par son nom)
 export const calKey = (e) => (e.ecal ? e.ecal : e.cal ? 'g:' + e.cal : '');

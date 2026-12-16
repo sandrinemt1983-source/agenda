@@ -101,9 +101,13 @@ function fromG(g, cal) {
   let desc = g.description || '', url = priv.url || video;
   if (!url) { const m = desc.match(/https?:\/\/\S*(meet|zoom|teams|whereby|webex|visio|jit\.si)\S*/i); if (m) url = m[0]; }
   if (priv.url && desc.endsWith(priv.url)) desc = desc.slice(0, -priv.url.length).replace(/\s*Visio\s*:\s*$/, '').trim();
+  // rendez-vous envoyés par le carnet de suivi santé, et rappels d'injection : agenda « Santé »
+  const fromCarnet = /\(ajouté depuis mon carnet de suivi\)/.test(desc);
+  if (fromCarnet) desc = desc.replace(/\s*\(ajouté depuis mon carnet de suivi\)\s*/, '\n').trim();
+  const sante = !priv.ecal && (fromCarnet || /^\W*injection\b/i.test(g.summary || ''));
   return {
     id: other ? `g-${cal.id}-${g.id}` : 'g-' + g.id, gid: g.id, ...(other ? { calId: cal.id, cal: cal.summaryOverride || cal.summary || '' } : {}), title: g.summary || 'Sans titre', start: s.toISOString(), end: e.toISOString(), allDay, location: g.location || '', desc, source: 'google',
-    ...(ov != null ? { remind: ov } : {}), ...(url ? { url } : {}), ...(priv.ecal ? { ecal: priv.ecal } : {}),
+    ...(ov != null ? { remind: ov } : {}), ...(url ? { url } : {}), ...(priv.ecal ? { ecal: priv.ecal } : sante ? { ecal: 'sante' } : {}),
     ...(g.recurringEventId ? { rid: g.recurringEventId } : {}),
     ...(g.recurrence?.length ? { rrule: (g.recurrence.find((x) => x.startsWith('RRULE:')) || '').slice(6) } : {}),
   };
