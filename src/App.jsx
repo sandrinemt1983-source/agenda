@@ -838,7 +838,7 @@ export default function App() {
         <div className="content"><P ctx={ctx} side={side} /></div>
         <PlacedLayer items={db.placed[key] || []} interactive={mode === 'touch'} selected={selected} setSelected={setSelected}
           onChange={(arr) => setPlaced(key, arr)} onPin={view === 'day' ? pinMood : null} />
-        <InkLayer strokes={db.ink[key]} active={mode === 'pen'} pen={pen} allowFinger={allowFinger} onCommit={(st) => commitStroke(key, st)} onStart={() => { clearTimeout(fieldTimer.current); if (addPend.current) armAdd(addPend.current.f, 4000); }} onErase={(er, m, sz) => eraseStrokes(key, er, m, sz)} />
+        <InkLayer scale={pk_} strokes={db.ink[key]} active={mode === 'pen'} pen={pen} allowFinger={allowFinger} onCommit={(st) => commitStroke(key, st)} onStart={() => { clearTimeout(fieldTimer.current); if (addPend.current) armAdd(addPend.current.f, 4000); }} onErase={(er, m, sz) => eraseStrokes(key, er, m, sz)} />
         {!dual && <div className="holes">{Array.from({ length: Math.floor(DH / 26) }, (_, i) => <i key={i} />)}</div>}
       </div>
       </div></div>

@@ -73,7 +73,7 @@ export function HandwritePad({ target, onClose, toast }) {
   const up = (e) => {
     const c = cur.current; if (!c || c.id !== e.pointerId) return;
     cur.current = null; strokes.current.push(c.s); setN(strokes.current.length); redraw();
-    timer.current = setTimeout(insert, 2500);
+    timer.current = setTimeout(insert, 1200);
   };
   const clear = () => { clearTimeout(timer.current); strokes.current = []; setN(0); redraw(); };
   async function insert() {
@@ -104,7 +104,7 @@ export function HandwritePad({ target, onClose, toast }) {
           <button className="pri" onClick={insert} disabled={!n || busy}><Check size={14} /> {busy ? 'Lecture…' : 'Insérer'}</button>
           <button onClick={onClose}>Terminé</button>
         </div>
-        <p className="help">Le texte s'insère tout seul 2,5 s après la dernière lettre. Vous pouvez écrire plusieurs fois de suite.</p>
+        <p className="help">Le texte s'insère tout seul 1 seconde après la dernière lettre. Tu peux écrire plusieurs fois de suite.</p>
       </div>
     </div>
   );

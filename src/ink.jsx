@@ -62,7 +62,7 @@ function seg(ctx, pts, i, base, w, h) {
 }
 
 let lastPen = 0; // anti-paume : après le stylet, la main posée sur l'écran ne dessine pas
-export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onStart, onErase }) {
+export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onStart, onErase, scale }) {
   const baseRef = useRef(null), liveRef = useRef(null), boxRef = useRef(null);
   const size = useRef({ w: 1, h: 1 });
   const cur = useRef(null);
@@ -75,11 +75,16 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onS
     for (const s of strokes) { ctx.save(); drawStroke(ctx, s, w, h); ctx.restore(); }
   };
 
-  useEffect(() => {
-    const box = boxRef.current;
-    const ro = new ResizeObserver(() => {
-      if (!baseRef.current || !liveRef.current) return;
-      const r = box.getBoundingClientRect();
+  const measure = useRef(() => {});
+  measure.current = () => {
+      const box = boxRef.current;
+      if (!box || !baseRef.current || !liveRef.current) return;
+      // taille réelle à l'écran SANS les effets de l'animation « tourner la page » (une page en train de pivoter
+      // mesure 0 px de large : le calque d'encre restait alors à 0 px et l'écriture ne s'affichait plus)
+      const ps = box.closest('.pscale');
+      const k = (ps && parseFloat((ps.style.transform.match(/scale\(([\d.]+)\)/) || [])[1])) || 1;
+      const r = { width: box.offsetWidth * k, height: box.offsetHeight * k };
+      if (!r.width || !r.height) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 3);
       size.current = { w: r.width, h: r.height };
       for (const c of [baseRef.current, liveRef.current]) {
@@ -87,10 +92,13 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onS
         c.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
       }
       redraw();
-    });
-    ro.observe(box);
+  };
+  useEffect(() => {
+    const ro = new ResizeObserver(() => measure.current());
+    ro.observe(boxRef.current);
     return () => ro.disconnect();
   }, []);
+  useEffect(() => { measure.current(); }, [scale]); // l'écran a changé de taille (rotation de la tablette…)
   useEffect(redraw, [strokes]);
 
   const pt = (e, prev) => {
