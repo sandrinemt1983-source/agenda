@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
-  BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Redo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2, Cloud, RefreshCw, Type, Search, Bell,
+  BookOpen, PenTool, Hand, Pen, Highlighter, Eraser, Undo2, Redo2, Trash, Sticker, Palette, CalendarHeart, X, Brush, Fingerprint, Copy, ChevronLeft, ChevronRight, Maximize2, Minimize2, Cloud, CloudOff, RefreshCw, Type, Search, Bell,
   Target, Printer, Sun, Moon, PenLine, LayoutTemplate, BookMarked, Menu, Share2,
 } from 'lucide-react';
 import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, homeDate, clampRange, holidayEvents } from './data.js';
@@ -21,6 +21,7 @@ import { HandwritePad, useHandwritePad, fillField, setFieldValue, isAddField, su
 import { SuivisLeft, SuivisRight } from './suivis.jsx';
 import { EvPromptCard, EventSheet, Pomodoro, usePomodoro, MonthCover, TemplatesModal, TocModal, BM_COLORS, PAPERS } from './plus.jsx';
 import { Avatar } from './avatar.jsx';
+import { pullClaude, pushClaude, watchClaude, claudeStore } from './csync.js';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
 import { InkLayer, setPressureMode } from './ink.jsx';
 import { PlacedLayer } from './items.jsx';
@@ -360,16 +361,75 @@ export default function App() {
   const lastAuto = useRef(0), fromSync = useRef(false), changeT = useRef(null);
   const autoSync = () => { if (!gOn || !hasToken() || syncBusy.current || Date.now() - lastAuto.current < 10e3) return; lastAuto.current = Date.now(); gSync(true); };
   const autoRef = useRef(autoSync); autoRef.current = autoSync;
+  // Synchro Claude : carnet ouvert dans Claude (téléphone + tablette avec le même compte) -> enregistré dans l'espace privé
+  // de l'utilisatrice et fusionné entre appareils, sans compte Google ni reconnexion
+  const [cs, setCs] = useState({ on: false, busy: false, err: '', last: 0 });
+  const csOn = useRef(false), csBusy = useRef(false), csAgain = useRef(false), csT = useRef(null);
+  const csRun = async () => {
+    if (!csOn.current) return;
+    if (csBusy.current) { csAgain.current = true; return; }
+    csBusy.current = true; setCs((c) => ({ ...c, busy: true }));
+    try {
+      const before = dbRef.current;
+      const { db: out, retry } = await pullClaude(before);
+      if (out !== before) {
+        hist.current.reset = true; fromSync.current = true;
+        setDb((x) => (x === before ? out : merge3(before, x, out)));
+        await new Promise((r) => setTimeout(r, 60)); // laisse React appliquer la fusion
+      }
+      if (retry) setTimeout(() => csRun(), 8000); // l'autre appareil était en train d'écrire
+      await pushClaude(dbRef.current);
+      setCs({ on: true, busy: false, err: '', last: Date.now() });
+    } catch (e) {
+      setCs((c) => ({ ...c, busy: false, err: e?.code === 'quota_exceeded' ? 'Espace plein' : 'Hors ligne' }));
+      if (e?.code === 'quota_exceeded') toast('Espace de synchro plein : retire quelques photos ou stickers importés');
+      else setTimeout(() => csRun(), 30e3);
+    } finally {
+      csBusy.current = false;
+      if (csAgain.current) { csAgain.current = false; setTimeout(() => csRef.current(), 300); }
+    }
+  };
+  const csRef = useRef(csRun); csRef.current = csRun;
+  // Site installé : la connexion Google dure 1 h. Ensuite, le premier toucher sur un bouton (pas le stylet) la renouvelle
+  // tout seul (Google exige un geste), au plus une fois toutes les 10 min, et la synchro repart.
+  useEffect(() => {
+    if (!gOn) return undefined;
+    const h = (e) => {
+      if (hasToken() || e.pointerType === 'pen' || syncBusy.current || !e.target.closest?.('button, a, .tab, .tdeco')) return;
+      if (e.target.closest('.tb.gsync')) return; // le bouton Synchro le fait déjà
+      const last = +(sessionStorage.getItem('agenda-g-retap') || 0);
+      if (Date.now() - last < 10 * 60e3) return;
+      sessionStorage.setItem('agenda-g-retap', String(Date.now()));
+      gSync(true);
+    };
+    window.addEventListener('pointerup', h, true);
+    return () => window.removeEventListener('pointerup', h, true);
+  });
+  useEffect(() => {
+    if (!hydrated || !window.claude) return undefined;
+    let dead = false, unsub = null;
+    claudeStore().then((a) => {
+      if (!a || dead) return;
+      csOn.current = true; setCs((c) => ({ ...c, on: true }));
+      csRef.current();
+      watchClaude(() => csRef.current()).then((u) => { if (dead) u?.(); else unsub = u; }).catch(() => {});
+    });
+    return () => { dead = true; unsub?.(); };
+  }, [hydrated]);
   // chaque modification part vers Google ~10 s après la dernière retouche (l'autre appareil la reçoit à sa prochaine vérification)
   useEffect(() => {
     if (!hydrated) return undefined;
     if (fromSync.current) { fromSync.current = false; return undefined; }
+    if (csOn.current) { clearTimeout(csT.current); csT.current = setTimeout(() => csRef.current(), 2500); }
     clearTimeout(changeT.current);
     changeT.current = setTimeout(() => autoRef.current(), 10e3);
     return undefined;
   }, [db]);
   useEffect(() => {
-    const v = () => { if (document.visibilityState === 'hidden') { if (gOn && hasToken()) gSync(true); } else autoSync(); };
+    const v = () => {
+      if (csOn.current) csRef.current(); // en quittant l'appli : envoi immédiat ; au retour : nouvelles de l'autre appareil
+      if (document.visibilityState === 'hidden') { if (gOn && hasToken()) gSync(true); } else autoSync();
+    };
     document.addEventListener('visibilitychange', v); return () => document.removeEventListener('visibilitychange', v);
   });
   useEffect(() => { if (hydrated) { const t = setTimeout(() => autoRef.current(), 1500); return () => clearTimeout(t); } return undefined; }, [hydrated]);
@@ -678,7 +738,7 @@ export default function App() {
     db, setDb, date, setDay, setPlaced, addItem, go, nav: step, readImage, saveFile, toast, dual,
     openDrawer: (tab, pin) => setDrawer({ tab, pin }),
     resetDemo: () => setConfirmReset(true),
-    gs, gSync, gOn, listSel, setListSel, setS, turn, startPomo, openEv: (ref) => { setEvCard(null); setEvSheet(ref); },
+    gs, gSync, gOn, cs, listSel, setListSel, setS, turn, startPomo, openEv: (ref) => { setEvCard(null); setEvSheet(ref); },
   };
   useReminders(db);
   // Rappel de sauvegarde fichier (une fois par jour au plus, si la dernière date de plus de 7 jours)
@@ -688,7 +748,7 @@ export default function App() {
     if (!last) { setS({ lastBackup: new Date().toISOString() }); return; } // nouveau carnet : premier rappel dans 7 jours
     if (Date.now() - last > 7 * 864e5 && localStorage.getItem('agenda-digital-bk-nag') !== today) {
       localStorage.setItem('agenda-digital-bk-nag', today);
-      if (!gOn) setTimeout(() => toast('💾 Pense à sauvegarder ton carnet (onglet Synchro)'), 2500);
+      if (!gOn && !cs.on) setTimeout(() => toast('💾 Pense à sauvegarder ton carnet (onglet Synchro)'), 2500);
     }
   }, [hydrated]);
 
@@ -896,7 +956,8 @@ export default function App() {
         {!narrow && penTools}
         <span className="grow" />
         <button className="tb" onClick={() => go(dated || view === 'budget' ? view : 'day', homeDate())} title="Aujourd'hui"><CalendarHeart size={17} /><span>Aujourd'hui</span></button>
-        {gOn && <button className={'tb' + (!hasToken() && !gs.busy ? ' stale' : '')} onClick={() => gSync()} disabled={gs.busy} title={hasToken() ? 'Synchronisé automatiquement · toucher pour synchroniser maintenant' : 'Toucher pour reconnecter Google : la synchro repart toute seule pendant 1 h'}>{gs.busy ? <RefreshCw size={17} className="spin" /> : <Cloud size={17} />}<span>Synchro</span></button>}
+        {gOn && <button className={'tb gsync' + (!hasToken() && !gs.busy ? ' stale' : '')} onClick={() => gSync()} disabled={gs.busy} title={hasToken() ? 'Synchronisé automatiquement · toucher pour synchroniser maintenant' : 'Toucher pour reconnecter Google : la synchro repart toute seule pendant 1 h'}>{gs.busy ? <RefreshCw size={17} className="spin" /> : <Cloud size={17} />}<span>Synchro</span></button>}
+        {cs.on && <button className={'tb csync' + (cs.err ? ' stale' : '')} onClick={() => csRun()} title={cs.err ? 'Pas de connexion : tes modifications sont gardées sur cet appareil et partiront dès le retour du réseau' : 'Enregistré automatiquement dans ton compte Claude et synchronisé avec tes autres appareils · toucher pour vérifier maintenant'}>{cs.busy ? <RefreshCw size={17} className="spin" /> : cs.err ? <CloudOff size={17} /> : <Cloud size={17} />}<span>{cs.busy ? 'Synchro…' : cs.err ? cs.err : 'Enregistré'}</span></button>}
         <button className="tb" onClick={() => setDrawer({ tab: 'energie', pin: false })} title="Stickers"><Sticker size={17} /><span>Stickers</span></button>
         <button className="tb only-narrow" onClick={() => setMoreOpen(true)} title="Plus d'options" aria-label="Plus d'options"><Menu size={18} /></button>
         <button className="tb opt" onClick={() => setTocOpen(true)} title="Sommaire et marque-pages"><BookMarked size={17} /><span>Sommaire</span></button>
