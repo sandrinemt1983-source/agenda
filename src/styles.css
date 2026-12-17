@@ -421,6 +421,17 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .l-item.done .box { background: var(--accent); }
 .l-item .hw { flex: 1; border: 0; background: transparent; font-size: calc(2.4cqh * var(--hs)); min-width: 0; }
 .l-item.done .hw { text-decoration: line-through; opacity: .55; }
+.l-row { border-bottom: 1px solid var(--line); }
+.l-row .l-item { border-bottom: 0; }
+.l-price { width: 13cqw; min-width: 52px; flex: none; text-align: right; background: transparent; border: 0; border-bottom: 1px dotted var(--line); font: 600 max(13px, 1.9cqh) 'Inter'; color: #6b5a60; padding: 2px 0; }
+.l-item.done .l-price { opacity: .55; }
+.l-note { font: 400 max(11px, 1.5cqh) 'Inter'; color: #8a7a80; padding: 0 0 .4cqh 30px; }
+.l-edit { display: grid; gap: 6px; padding: 6px 4px 10px 30px; }
+.l-edit label { display: grid; gap: 2px; font: 600 11px 'Inter'; color: #8a7a80; }
+.l-edit input { font: 400 14px 'Inter'; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink, #333); }
+.l-edit .pri { justify-self: start; }
+.app.dark .l-edit input { background: #332a2e; color: #f1e6e8; }
+.l-total { font: 400 max(12px, 1.7cqh) 'Inter'; color: var(--deep); margin: 0 0 .6cqh; text-align: right; }
 .sheet.search .q { width: 100%; font-size: 17px; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line, #e7d6da); margin: 8px 0; }
 .s-res { display: flex; flex-direction: column; gap: 4px; max-height: 60dvh; overflow-y: auto; }
 .s-it { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 8px 10px; border-radius: 10px; background: #faf3f4; }
