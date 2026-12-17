@@ -90,7 +90,7 @@ const json = (method, body) => ({ method, headers: { 'Content-Type': 'applicatio
 
 // ---------- Rendez-vous ----------
 const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-function fromG(g, cal) {
+export function fromG(g, cal) {
   const allDay = !!g.start.date;
   const s = allDay ? parseYmd(g.start.date) : new Date(g.start.dateTime);
   const e = allDay ? parseYmd(g.end.date) : new Date(g.end.dateTime);
@@ -169,7 +169,10 @@ async function syncCalendar(db, onStep, skipPush) {
       page = r.nextPageToken || '';
     } while (page);
   }
-  // Google fait foi pour les rendez-vous liés (modifiés ou supprimés là-bas)
+  return applyPulled(pre, db, events, pulled);
+}
+// Intègre les rendez-vous lus dans Google (agenda principal et agendas lus) : Google fait foi pour les rendez-vous liés
+export function applyPulled(pre, db, events, pulled) {
   // l'agenda de couleur choisi dans le carnet reste attaché au rendez-vous
   const prevBy = new Map(events.filter((e) => e.gid).map((e) => [e.gid, e]));
   // rendez-vous récurrents créés dans le carnet : on garde la série (une seule ligne) et pas chaque occurrence

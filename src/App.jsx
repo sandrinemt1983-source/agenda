@@ -22,6 +22,8 @@ import { SuivisLeft, SuivisRight } from './suivis.jsx';
 import { EvPromptCard, EventSheet, Pomodoro, usePomodoro, MonthCover, TemplatesModal, TocModal, BM_COLORS, PAPERS } from './plus.jsx';
 import { Avatar } from './avatar.jsx';
 import { pullClaude, pushClaude, watchClaude, claudeStore } from './csync.js';
+import { syncCalClaude, calStopped, resetCal } from './cgcal.js';
+import { toPush } from './gsync.js';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
 import { InkLayer, setPressureMode } from './ink.jsx';
 import { PlacedLayer } from './items.jsx';
@@ -364,6 +366,7 @@ export default function App() {
   // Synchro Claude : carnet ouvert dans Claude (téléphone + tablette avec le même compte) -> enregistré dans l'espace privé
   // de l'utilisatrice et fusionné entre appareils, sans compte Google ni reconnexion
   const [cs, setCs] = useState({ on: false, busy: false, err: '', last: 0 });
+  const calLast = useRef(0), calWarned = useRef(false);
   const csOn = useRef(false), csBusy = useRef(false), csAgain = useRef(false), csT = useRef(null);
   const csRun = async () => {
     if (!csOn.current) return;
@@ -378,6 +381,25 @@ export default function App() {
         await new Promise((r) => setTimeout(r, 60)); // laisse React appliquer la fusion
       }
       if (retry) setTimeout(() => csRun(), 8000); // l'autre appareil était en train d'écrire
+      // Google Agenda par le connecteur : à l'ouverture, toutes les 4 min, et dès qu'un rendez-vous est créé, modifié ou supprimé
+      const cur = dbRef.current;
+      const calDue = !calStopped() && (Date.now() - calLast.current > 240e3 || toPush(cur).some((e) => !e.gpend) || cur.events.some((e) => e.dirty && e.gid) || (cur.gDel || []).some((x) => !x.startsWith('acct:') && !x.includes('|')));
+      if (calDue) {
+        calLast.current = Date.now();
+        try {
+          const o2 = await syncCalClaude(cur);
+          if (o2 !== cur) {
+            hist.current.reset = true; fromSync.current = true;
+            setDb((x) => (x === cur ? o2 : merge3(cur, x, o2)));
+            await new Promise((r) => setTimeout(r, 60));
+          }
+          setCs((c) => ({ ...c, cal: 'ok', calAt: Date.now() }));
+        } catch {
+          const st = calStopped();
+          setCs((c) => ({ ...c, cal: st || 'err' }));
+          if (st && !calWarned.current) { calWarned.current = true; toast(st === 'needs_reauth' ? 'Google Agenda : reconnecte le connecteur dans Claude (Paramètres › Connecteurs)' : st === 'server_not_connected' ? 'Google Agenda n\'est pas connecté à Claude : ajoute-le dans Paramètres › Connecteurs' : 'Autorise Google Agenda pour afficher tes rendez-vous (touche ☁️ Enregistré)'); }
+        }
+      }
       await pushClaude(dbRef.current);
       setCs({ on: true, busy: false, err: '', last: Date.now() });
     } catch (e) {
@@ -957,7 +979,7 @@ export default function App() {
         <span className="grow" />
         <button className="tb" onClick={() => go(dated || view === 'budget' ? view : 'day', homeDate())} title="Aujourd'hui"><CalendarHeart size={17} /><span>Aujourd'hui</span></button>
         {gOn && <button className={'tb gsync' + (!hasToken() && !gs.busy ? ' stale' : '')} onClick={() => gSync()} disabled={gs.busy} title={hasToken() ? 'Synchronisé automatiquement · toucher pour synchroniser maintenant' : 'Toucher pour reconnecter Google : la synchro repart toute seule pendant 1 h'}>{gs.busy ? <RefreshCw size={17} className="spin" /> : <Cloud size={17} />}<span>Synchro</span></button>}
-        {cs.on && <button className={'tb csync' + (cs.err ? ' stale' : '')} onClick={() => csRun()} title={cs.err ? 'Pas de connexion : tes modifications sont gardées sur cet appareil et partiront dès le retour du réseau' : 'Enregistré automatiquement dans ton compte Claude et synchronisé avec tes autres appareils · toucher pour vérifier maintenant'}>{cs.busy ? <RefreshCw size={17} className="spin" /> : cs.err ? <CloudOff size={17} /> : <Cloud size={17} />}<span>{cs.busy ? 'Synchro…' : cs.err ? cs.err : 'Enregistré'}</span></button>}
+        {cs.on && <button className={'tb csync' + (cs.err ? ' stale' : '')} onClick={() => { resetCal(); calLast.current = 0; calWarned.current = false; csRun(); }} title={cs.err ? 'Pas de connexion : tes modifications sont gardées sur cet appareil et partiront dès le retour du réseau' : 'Enregistré automatiquement dans ton compte Claude et synchronisé avec tes autres appareils · toucher pour vérifier maintenant'}>{cs.busy ? <RefreshCw size={17} className="spin" /> : cs.err ? <CloudOff size={17} /> : <Cloud size={17} />}<span>{cs.busy ? 'Synchro…' : cs.err ? cs.err : 'Enregistré'}</span></button>}
         <button className="tb" onClick={() => setDrawer({ tab: 'energie', pin: false })} title="Stickers"><Sticker size={17} /><span>Stickers</span></button>
         <button className="tb only-narrow" onClick={() => setMoreOpen(true)} title="Plus d'options" aria-label="Plus d'options"><Menu size={18} /></button>
         <button className="tb opt" onClick={() => setTocOpen(true)} title="Sommaire et marque-pages"><BookMarked size={17} /><span>Sommaire</span></button>
