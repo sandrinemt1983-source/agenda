@@ -725,7 +725,9 @@ function GoogleBox({ ctx }) {
   const { gs, gSync, toast } = ctx;
   const [id, setId] = useState(clientId());
   const [, force] = useState(0);
-  if (!googleAvailable()) return <p className="help">La synchro Google fonctionne sur le site installé (adresse github.io), pas dans cet aperçu.</p>;
+  if (!googleAvailable()) return ctx.cs?.on
+    ? <p className="help">☁️ <b>Synchro automatique active</b> : chaque modification est enregistrée toute seule dans ton compte Claude et arrive sur tes autres appareils ouverts dans Claude (téléphone, tablette) en quelques secondes. Aucune connexion à refaire.{ctx.cs.last ? ` Dernier enregistrement : ${new Date(ctx.cs.last).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}.` : ''}</p>
+    : <p className="help">La synchro Google fonctionne sur le site installé (adresse github.io). Ici, connecte-toi à Claude pour que le carnet s'enregistre et se synchronise tout seul.</p>;
   const g = readG();
   const last = g.lastSync ? new Date(g.lastSync).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : null;
   return (
