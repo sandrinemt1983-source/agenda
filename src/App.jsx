@@ -593,7 +593,7 @@ export default function App() {
         if (!isAddField(f)) {
           let row = f.parentElement, del = null;
           for (let i = 0; i < 3 && row && !row.classList.contains('content'); i++, row = row.parentElement) {
-            if (row.querySelectorAll('input[type=text], input:not([type]), textarea').length > 1) break;
+            if (row.querySelectorAll('input[type=text]:not([inputmode=decimal]), input:not([type]):not([inputmode=decimal]), textarea').length > 1) break;
             del = row.querySelector('button[aria-label="Supprimer"], button.rm'); if (del) break;
           }
           if (del && !/habitude|pièce|catégorie|répétition/i.test(del.getAttribute('aria-label') || '')) { del.click(); continue; }

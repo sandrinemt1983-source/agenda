@@ -3,6 +3,7 @@ import { X, Plus, Trash2, Play, Pause, Square, SkipForward, Bookmark, ChevronDow
 import { MONTHS_LONG, DAYS_SHORT, DAYS_LONG, TABS, YEARS } from './data.js';
 import { uid, ymd, pad, parseYmd } from './ics.js';
 import { BY_ID } from './items.jsx';
+import { PriceInput } from './extras.jsx';
 import { RRULES, rruleLabel, UNITS, rrParts, buildRrule, isPreset } from './recur.js';
 
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
@@ -217,7 +218,7 @@ export function Gifts({ ctx }) {
           <div key={i.id} className={'todo' + (i.done ? ' done' : '')}>
             <button className="cb" aria-label="Offert" title="Offert / reçu" onClick={() => patch(i.id, { done: !i.done })}>{i.done ? '🎁' : ''}</button>
             <input className="hw" value={i.text} onChange={(e) => patch(i.id, { text: e.target.value })} />
-            <input className="gift-price" inputMode="decimal" value={i.price || ''} placeholder="€" onChange={(e) => patch(i.id, { price: num(e.target.value) })} aria-label="Prix" />
+            <PriceInput value={i.price} onChange={(v) => patch(i.id, { price: v })} />
             <button className="rm" aria-label="Supprimer" onClick={() => save((l) => l.map((x) => (x.id === p.id ? { ...x, ideas: x.ideas.filter((y) => y.id !== i.id) } : x)))}><X size={12} /></button>
           </div>
         ))}

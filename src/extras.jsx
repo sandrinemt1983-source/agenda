@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { expandOn } from './recur.js';
-import { Plus, Trash2, Check, RotateCcw, Search, X } from 'lucide-react';
+import { Plus, Trash2, Check, RotateCcw, Search, X, Pencil } from 'lucide-react';
 import { uid, parseYmd } from './ics.js';
 import { MONTHS_LONG } from './data.js';
 
 // ---------------- LISTES ----------------
-// db.lists = [{ id, name, emoji, items: [{ id, text, done }] }]
+// db.lists = [{ id, name, emoji, prices?, items: [{ id, text, done, price?, note? }] }]
 export const DEFAULT_LISTS = [
   { id: 'courses', name: 'Courses', emoji: '🛒', items: [] },
   { id: 'afaire', name: 'À faire', emoji: '✅', items: [] },
@@ -44,24 +44,61 @@ export function ListsLeft({ ctx }) {
   );
 }
 
+const toNum = (v) => { const n = parseFloat(String(v).replace(/\s/g, '').replace('€', '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+const euro = (n) => (Math.round(n * 100) / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
+const fmtPrice = (n) => (n ? (Number.isInteger(n) ? String(n) : n.toFixed(2)).replace('.', ',') : '');
+// Champ prix : garde le texte tapé (« 12, » puis « 12,5 ») et n'enregistre le nombre qu'à la fin.
+export function PriceInput({ value, onChange, className = 'gift-price', ...rest }) {
+  const [t, setT] = useState(null);
+  return (
+    <input className={className} inputMode="decimal" placeholder="€" aria-label="Prix" {...rest}
+      value={t ?? fmtPrice(value)}
+      onFocus={() => setT(fmtPrice(value))}
+      onChange={(e) => { setT(e.target.value); onChange(toNum(e.target.value)); }}
+      onBlur={() => setT(null)} />
+  );
+}
+const wantsPrices = (l) => l.prices ?? /cadeau|no[eë]l|envie|achat/i.test(l.name || '');
+
 export function ListsRight({ ctx }) {
   const { db, setDb, listSel, setListSel } = ctx;
   const lists = getL(db);
   const l = lists.find((x) => x.id === listSel) || lists[0];
   const [txt, setTxt] = useState('');
+  const [np, setNp] = useState('');
+  const [edit, setEdit] = useState(null);
   if (!l) return <div className="pg-in" />;
   const upd = (fn) => setDb((x) => ({ ...x, lists: getL(x).map((y) => (y.id === l.id ? fn(y) : y)) }));
+  const patch = (iid, q) => upd((y) => ({ ...y, items: y.items.map((z) => (z.id === iid ? { ...z, ...q } : z)) }));
+  const showP = wantsPrices(l);
   const add = () => {
     const parts = txt.split(/\n|;/).map((s) => s.trim()).filter(Boolean);
     if (!parts.length) return;
-    upd((y) => ({ ...y, items: [...y.items, ...parts.map((t) => ({ id: uid(), text: t, done: false }))] })); setTxt('');
+    const pr = parts.length === 1 ? toNum(np) : 0;
+    upd((y) => ({ ...y, items: [...y.items, ...parts.map((t) => ({ id: uid(), text: t, done: false, ...(pr ? { price: pr } : {}) }))] })); setTxt(''); setNp('');
   };
   const todo = l.items.filter((i) => !i.done), done = l.items.filter((i) => i.done);
-  const Row = ({ i }) => (
-    <div className={'l-item' + (i.done ? ' done' : '')}>
-      <button className="box" aria-label={i.done ? 'Décocher' : 'Cocher'} onClick={() => upd((y) => ({ ...y, items: y.items.map((z) => (z.id === i.id ? { ...z, done: !z.done } : z)) }))}>{i.done && <Check size={14} />}</button>
-      <input className="hw" value={i.text} onChange={(e) => upd((y) => ({ ...y, items: y.items.map((z) => (z.id === i.id ? { ...z, text: e.target.value } : z)) }))} />
-      <button className="ib" aria-label="Supprimer" onClick={() => upd((y) => ({ ...y, items: y.items.filter((z) => z.id !== i.id) }))}><Trash2 size={14} /></button>
+  const sum = (a) => a.reduce((s, i) => s + (i.price || 0), 0);
+  const total = sum(l.items), rest = sum(todo);
+  // appelé comme fonction (pas <Row/>) pour que le champ garde le focus pendant la saisie
+  const row = (i) => (
+    <div key={i.id} className={'l-row' + (edit === i.id ? ' editing' : '')}>
+      <div className={'l-item' + (i.done ? ' done' : '')}>
+        <button className="box" aria-label={i.done ? 'Décocher' : 'Cocher'} onClick={() => patch(i.id, { done: !i.done })}>{i.done && <Check size={14} />}</button>
+        <input className="hw" value={i.text} onChange={(e) => patch(i.id, { text: e.target.value })} aria-label="Texte" />
+        {showP && <PriceInput className="l-price" value={i.price} onChange={(v) => patch(i.id, { price: v })} />}
+        <button className="ib" aria-label="Modifier" title="Modifier" onClick={() => setEdit(edit === i.id ? null : i.id)}><Pencil size={14} /></button>
+        <button className="ib" aria-label="Supprimer" onClick={() => { if (edit === i.id) setEdit(null); upd((y) => ({ ...y, items: y.items.filter((z) => z.id !== i.id) })); }}><Trash2 size={14} /></button>
+      </div>
+      {i.note && edit !== i.id && <div className="l-note">{i.note}</div>}
+      {edit === i.id && (
+        <div className="l-edit">
+          <label>Intitulé<input autoFocus value={i.text} onChange={(e) => patch(i.id, { text: e.target.value })} /></label>
+          <label>Prix<PriceInput className="" value={i.price} onChange={(v) => patch(i.id, { price: v })} /></label>
+          <label>Note (magasin, taille, lien…)<input value={i.note || ''} onChange={(e) => patch(i.id, { note: e.target.value })} /></label>
+          <button className="pri" onClick={() => setEdit(null)}><Check size={14} /> OK</button>
+        </div>
+      )}
     </div>
   );
   return (
@@ -72,16 +109,19 @@ export function ListsRight({ ctx }) {
       </div>
       <div className="evform">
         <input className="hw" placeholder="Ajouter (séparez par ; pour en mettre plusieurs)" value={txt} onChange={(e) => setTxt(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+        {showP && <input className="l-price" inputMode="decimal" placeholder="€" aria-label="Prix" value={np} onChange={(e) => setNp(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />}
         <button className="pri" onClick={add}><Plus size={14} /> Ajouter</button>
       </div>
+      {showP && total > 0 && <div className="l-total">Total : <b>{euro(total)}</b>{done.length > 0 && <> · reste : <b>{euro(rest)}</b></>}</div>}
       <div className="l-items">
-        {todo.map((i) => <Row key={i.id} i={i} />)}
+        {todo.map(row)}
         {done.length > 0 && <div className="lbl small">Fait ({done.length})</div>}
-        {done.map((i) => <Row key={i.id} i={i} />)}
+        {done.map(row)}
       </div>
       <div className="sync-act">
         {done.length > 0 && <button onClick={() => upd((y) => ({ ...y, items: y.items.map((z) => ({ ...z, done: false })) }))}><RotateCcw size={14} /> Tout décocher</button>}
         {done.length > 0 && <button onClick={() => upd((y) => ({ ...y, items: y.items.filter((z) => !z.done) }))}>Retirer les cochés</button>}
+        <button onClick={() => upd((y) => ({ ...y, prices: !showP }))}>€ {showP ? 'Masquer les prix' : 'Afficher les prix'}</button>
         <button className="ghost" onClick={() => { if (window.confirm(`Supprimer la liste « ${l.name} » ?`)) { setDb((x) => ({ ...x, lists: getL(x).filter((y) => y.id !== l.id) })); setListSel(null); } }}><Trash2 size={14} /> Supprimer la liste</button>
       </div>
     </div>
