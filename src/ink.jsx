@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { PALM_EVENT, penRecent } from './palm.js';
 
 const REF_W = 500; // épaisseurs relatives à une page de 500 px de large
 
@@ -61,7 +62,6 @@ function seg(ctx, pts, i, base, w, h) {
   ctx.stroke();
 }
 
-let lastPen = 0; // anti-paume : après le stylet, la main posée sur l'écran ne dessine pas
 export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onStart, onErase, scale }) {
   const baseRef = useRef(null), liveRef = useRef(null), boxRef = useRef(null);
   const size = useRef({ w: 1, h: 1 });
@@ -101,6 +101,20 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onS
   useEffect(() => { measure.current(); }, [scale]); // l'écran a changé de taille (rotation de la tablette…)
   useEffect(redraw, [strokes]);
 
+  // le contact en cours venait de la main : on jette son trait (redraw : la gomme agit directement sur le calque de base)
+  const dropPalm = useRef(() => {});
+  dropPalm.current = () => {
+    if (!cur.current || !cur.current.touch) return;
+    cur.current = null;
+    const lc = liveRef.current, x = lc.getContext('2d'); x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, lc.width, lc.height); x.restore();
+    redraw();
+  };
+  useEffect(() => {
+    const f = () => dropPalm.current();
+    window.addEventListener(PALM_EVENT, f);
+    return () => window.removeEventListener(PALM_EVENT, f);
+  }, []);
+
   const pt = (e, prev) => {
     const r = cur.rect;
     let pr = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5;
@@ -110,14 +124,8 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onS
 
   const down = (e) => {
     if (!active) return;
-    if (e.pointerType === 'pen') lastPen = Date.now();
-    if (e.pointerType === 'touch' && (!allowFinger || Date.now() - lastPen < 1500)) return;
+    if (e.pointerType === 'touch' && (!allowFinger || penRecent(2500))) return; // la main ne dessine pas (voir palm.js)
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (cur.current && e.pointerType === 'pen' && cur.current.touch) {
-      // la main s'est posée avant le stylet : on jette le trait de la paume et le stylet écrit normalement
-      cur.current = null;
-      const lc = liveRef.current, x = lc.getContext('2d'); x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, lc.width, lc.height); x.restore();
-    }
     if (cur.current) {
       // 2e doigt juste après le 1er : c'est un geste (annuler à 2 doigts…), pas un trait -> on abandonne le trait commencé
       const c = cur.current;
@@ -137,13 +145,11 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onS
     onStart && onStart();
   };
   const move = (e) => {
-    if (e.pointerType === 'pen') lastPen = Date.now(); // stylet en survol : la main qui se pose ensuite est ignorée
     const c = cur.current; if (!c || c.id !== e.pointerId) return;
     e.preventDefault();
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     const { w, h } = size.current;
     const s = c.s;
-    if (e.pointerType === 'pen') lastPen = Date.now();
     for (const ev of (evs.length ? evs : [e])) {
       const q = pt(ev, s.points[s.points.length - 1]), l = s.points[s.points.length - 1];
       if (Math.abs(q[0] - l[0]) * w < 0.4 && Math.abs(q[1] - l[1]) * h < 0.4) continue; // tremblement : point identique
@@ -178,7 +184,6 @@ export function InkLayer({ strokes = [], active, pen, allowFinger, onCommit, onS
     cur.current = null;
     const s = c.s;
     s.points = s.points.map(([x, y, p]) => [+x.toFixed(4), +y.toFixed(4), +p.toFixed(2)]);
-    if (e.pointerType === 'pen') lastPen = Date.now();
     if (c.emode) {
       const lc0 = liveRef.current, x0 = lc0.getContext('2d'); x0.save(); x0.setTransform(1, 0, 0, 1, 0, 0); x0.clearRect(0, 0, lc0.width, lc0.height); x0.restore();
       onErase(s, c.emode, size.current); return;

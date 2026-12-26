@@ -60,7 +60,7 @@ export function HandwritePad({ target, onClose, toast }) {
   const redraw = () => { const c = cv.current, ctx = c.getContext('2d'), { w, h } = size(); ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, c.width, c.height); ctx.restore(); strokes.current.forEach((s) => { ctx.save(); drawStroke(ctx, s, w, h); ctx.restore(); }); };
   const pt = (e) => { const r = box.current.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, e.pressure > 0 && e.pointerType === 'pen' ? e.pressure : 0.5]; };
   const down = (e) => {
-    if (cur.current) return;
+    if (cur.current || e.pointerType === 'touch') return; // ouvert au stylet : la main posée n'écrit pas
     e.preventDefault(); clearTimeout(timer.current);
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* */ }
     cur.current = { id: e.pointerId, s: { tool: 'pen', color: '#2b2430', size: 3, points: [pt(e)] } };
