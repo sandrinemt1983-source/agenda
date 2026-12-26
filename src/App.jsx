@@ -24,6 +24,7 @@ import { Avatar } from './avatar.jsx';
 import { pullClaude, pushClaude, watchClaude, claudeStore } from './csync.js';
 import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
 import { InkLayer, setPressureMode } from './ink.jsx';
+import { PALM_EVENT, penDown } from './palm.js';
 import { PlacedLayer } from './items.jsx';
 import { LockScreen, LockSettings, readLock } from './lock.jsx';
 import {
@@ -32,6 +33,7 @@ import {
 } from './views.jsx';
 
 const KEY = 'agenda-digital-2026-2027';
+const FINGER_KEY = 'agenda-digital-finger'; // « Doigt » (1) ou « Stylet seul » (0), propre à l'appareil
 const OLD_KEYS = ['agenda-digital-v1', 'agenda-digital-2027']; // versions 2026 puis 2027
 
 const load = () => {
@@ -225,7 +227,8 @@ export default function App() {
   const [date, setDate] = useState(homeDate);
   const [mode, setMode] = useState('touch');
   const [pen, setPen] = useState({ tool: 'pen', color: PEN_COLORS[0], size: 2.2 });
-  const [allowFinger, setAllowFinger] = useState(true);
+  const [allowFinger, setAllowFinger_] = useState(() => { try { return localStorage.getItem(FINGER_KEY) !== '0'; } catch { return true; } });
+  const setAllowFinger = (v) => { setAllowFinger_(v); try { localStorage.setItem(FINGER_KEY, v ? '1' : '0'); } catch { /* */ } };
   const [drawer, setDrawer] = useState(null); // {tab, pin}
   const [settings, setSettings] = useState(false);
   const [locked, setLocked] = useState(() => !!readLock());
@@ -828,6 +831,19 @@ export default function App() {
   const zUp = (e) => { const g = zg.current; if (!g.pts.delete(e.pointerId)) return; if (g.pts.size) zRebase(); else g.base = null; };
   // Balayage au doigt : événements tactiles (toujours reçus, même si le navigateur fait défiler un élément)
   const ts = useRef(null);
+  // la main s'est posée avant le stylet : on oublie le zoom, le balayage ou l'annulation qu'elle avait commencés
+  useEffect(() => {
+    const f = () => { zg.current.pts.clear(); zg.current.base = null; zg.current.tap = 0; sw.current = null; ts.current = null; tg.current = null; };
+    window.addEventListener(PALM_EVENT, f);
+    return () => window.removeEventListener(PALM_EVENT, f);
+  }, []);
+  // premier trait d'un vrai stylet sur cet appareil : « Stylet seul » s'active, sauf si le choix a déjà été fait
+  const penFirst = (e) => {
+    if (e.pointerType !== 'pen' || mode !== 'pen' || !allowFinger) return;
+    try { if (localStorage.getItem(FINGER_KEY)) return; } catch { return; }
+    setAllowFinger(false);
+    toast('Stylet détecté : ta main n\'écrit plus ✓ (bouton « Stylet seul » pour changer)');
+  };
   // Toucher bref à 2 doigts = annuler, à 3 doigts = rétablir (comme sur les applis de dessin)
   const tg = useRef(null);
   const tgStart = (e) => {
@@ -849,6 +865,7 @@ export default function App() {
     if (g.max === 2) undo(); else if (g.max === 3) redo();
   };
   const tStart = (e) => {
+    if (mode === 'pen' && penDown()) return; // le stylet envoie aussi des événements tactiles : ce n'est pas un balayage
     tgStart(e);
     ts.current = null;
     if (e.touches.length !== 1 || zoomRef.current.s > 1 || (mode === 'pen' && allowFinger)) return;
@@ -938,7 +955,7 @@ export default function App() {
             <button className="tb" onClick={toText} disabled={hwBusy} title="Convertir mon écriture en texte">{hwBusy ? <RefreshCw size={17} className="spin" /> : <Type size={17} />}<span>Texte</span></button>
             <button className="tb" onClick={clearInk} title="Effacer l'encre des pages visibles"><Trash size={17} /></button>
             <button className={'tb' + (s0.hwFields !== false ? ' on' : '')} onClick={() => { setS({ hwFields: s0.hwFields === false }); toast(s0.hwFields === false ? 'Écrire sur une ligne la remplit en texte ✓' : 'Écriture libre : l\'encre reste dessinée'); }} title="Écrire sur une ligne (tâche, repas, heure…) la remplit en texte"><PenLine size={17} /><span>Lignes → texte</span></button>
-            <button className={'tb' + (allowFinger ? ' on' : '')} onClick={() => setAllowFinger((v) => !v)} title={allowFinger ? 'Le doigt dessine aussi' : 'Stylet uniquement (le doigt est ignoré)'}><Fingerprint size={17} /><span>{allowFinger ? 'Doigt' : 'Stylet seul'}</span></button>
+            <button className={'tb' + (allowFinger ? ' on' : '')} onClick={() => { setAllowFinger(!allowFinger); toast(allowFinger ? 'Stylet seul : le doigt et la paume n\'écrivent plus ✓' : 'Le doigt écrit aussi ✓'); }} title={allowFinger ? 'Le doigt dessine aussi' : 'Stylet uniquement (le doigt est ignoré)'}><Fingerprint size={17} /><span>{allowFinger ? 'Doigt' : 'Stylet seul'}</span></button>
           </>
   );
   return (
@@ -979,7 +996,7 @@ export default function App() {
         </div>
       )}
 
-      <main ref={area} className={'desk' + (zoom.s > 1 ? ' zoomed' : '') + (narrow ? ' narrow' : '')} onPointerDownCapture={zCap} onPointerDown={swDown} onPointerUp={swUp} onPointerMove={zMove} onPointerCancel={zUp} onTouchStart={tStart} onTouchMove={tMove} onTouchEnd={tEnd}>
+      <main ref={area} className={'desk' + (zoom.s > 1 ? ' zoomed' : '') + (narrow ? ' narrow' : '') + (mode === 'pen' ? ' inking' : '')} onPointerDownCapture={(e) => { penFirst(e); zCap(e); }} onPointerDown={swDown} onPointerUp={swUp} onPointerMove={zMove} onPointerCancel={zUp} onTouchStart={tStart} onTouchMove={tMove} onTouchEnd={tEnd}>
         <div ref={bookRef} className={'book' + (narrow ? ' narrow' : '')} style={{ width: dual ? pageW * 2 + SPINE + SIDE_W : pageW + SIDE_W + (narrow ? 0 : 14), transform: zoom.s > 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : undefined, transformOrigin: '0 0' }}>
           {!narrow && <nav className="toptabs scroll" style={{ height: TAB_H }}>
             {TABS.map((t) => (
@@ -1080,7 +1097,7 @@ export default function App() {
             <div className="opts2">
               <button className={s0.hwFields !== false ? 'on' : ''} onClick={() => setS({ hwFields: s0.hwFields === false })}>✍️ Écrire sur une ligne la remplit en texte</button>
             </div>
-            <p className="help">« Trait régulier » ignore la pression du stylet (même épaisseur partout). Le bout gomme du stylet, ou son bouton, efface. Quand vous écrivez au stylet, la main posée sur l'écran ne dessine pas.</p>
+            <p className="help">« Trait régulier » ignore la pression du stylet (même épaisseur partout). Le bout gomme du stylet, ou son bouton, efface. Quand vous écrivez au stylet, la main posée sur l'écran est ignorée : pas de trait, de zoom ni de page tournée. Pour que le doigt n'écrive jamais, choisissez « Stylet seul » dans la barre du stylet.</p>
             <div className="sec">Police d'écriture</div>
             <div className="opts2">
               {Object.entries(FONTS).map(([id, f]) => <button key={id} className={s.font === id ? 'on' : ''} style={{ fontFamily: f.css, fontSize: 18 * f.scale }} onClick={() => setS({ font: id })}>{f.name}</button>)}
