@@ -1,11 +1,12 @@
 import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { subActive } from './plus.jsx';
-import { ChevronLeft, ChevronRight, Plus, Trash2, X, ImagePlus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Trash2, X, ImagePlus, Pencil, Check } from 'lucide-react';
 import { MONTHS_LONG, FIRST, LAST } from './data.js';
 import { uid, ymd, pad } from './ics.js';
 
-// Budget mensuel : db.budget = { cats: [{ id, name, emoji, limit }], tx: [{ id, date, label, cat, amount, type, fixed }] }
+// Budget mensuel : db.budget = { cats: [{ id, name, emoji, limit }], tx: [{ id, date, label, cat, amount, type, fixed, until, day, from }] }
+// fixed : revient chaque mois jusqu'à « until » (day = jour voulu quand le mois est trop court) ; from : remplace l'opération fixe d'origine pour ce mois-là seulement
 export const DEFAULT_CATS = [
   { id: 'logement', name: 'Logement', emoji: '🏠', limit: 0 },
   { id: 'courses', name: 'Courses', emoji: '🛒', limit: 0 },
@@ -55,14 +56,36 @@ const num = (v) => { const n = parseFloat(String(v).replace(/\s/g, '').replace('
 
 // Opérations du mois + dépenses/revenus fixes recopiés automatiquement chaque mois
 function monthTx(b, mk) {
-  const own = b.tx.filter((t) => t.date.startsWith(mk));
-  const fixed = b.tx.filter((t) => t.fixed && t.date.slice(0, 7) < mk && !(t.until && t.until < mk) && !own.some((o) => o.from === t.id));
+  const inMonth = b.tx.filter((t) => t.date.startsWith(mk));
+  const own = inMonth.filter((t) => !(t.fixed && inMonth.some((o) => o.from === t.id)));
+  const fixed = b.tx.filter((t) => t.fixed && t.date.slice(0, 7) < mk && !(t.until && t.until < mk) && !inMonth.some((o) => o.from === t.id));
   const last = new Date(+mk.slice(0, 4), +mk.slice(5, 7), 0).getDate();
   const subCat = b.cats.some((c) => c.id === 'abonnements') ? 'abonnements' : (b.cats.find((c) => /abonn/i.test(c.name))?.id || b.cats[b.cats.length - 1]?.id);
   // abonnements (Suivis › Abonnements) : comptés le jour du prélèvement
   const subs = (b.subs || []).filter((s) => subActive(s, mk)).map((s) => ({ id: 'sub-' + s.id + '@' + mk, sub: s.id, virtual: true, type: 'out', cat: subCat, label: s.name, amount: s.amount, date: `${mk}-${pad(Math.min(s.day || 1, last))}` }));
-  return [...own, ...fixed.map((t) => ({ ...t, id: t.id + '@' + mk, from: t.id, virtual: true, date: `${mk}-${t.date.slice(8, 10)}` })), ...subs]
+  return [...own, ...fixed.map((t) => ({ ...t, id: t.id + '@' + mk, from: t.id, virtual: true, date: `${mk}-${pad(Math.min(t.day || +t.date.slice(8, 10), last))}` })), ...subs]
     .sort((a, c) => a.date.localeCompare(c.date));
+}
+// Modifie une opération affichée dans le mois mk. p = { label, cat, amount, date }
+// all (opérations fixes et abonnements) : à partir de ce mois-ci ; sinon, ce mois-ci seulement. Les mois précédents ne changent jamais.
+export function editTx(b, t, mk, p, all) {
+  const day = +p.date.slice(8, 10);
+  if (t.sub) {
+    const s = b.subs.find((x) => x.id === t.sub); if (!s) return b;
+    const n = { ...s, name: p.label, amount: p.amount, day: p.date === t.date ? s.day : day };
+    if (s.start && s.start >= mk) return { ...b, subs: b.subs.map((x) => (x.id === s.id ? n : x)) };
+    return { ...b, subs: b.subs.flatMap((x) => (x.id === s.id ? [{ ...s, end: prevMonth(mk) }, { ...n, id: uid(), start: mk }] : [x])) };
+  }
+  const base = t.fixed && b.tx.find((x) => x.id === (t.virtual ? t.from : t.id));
+  if (!base) return { ...b, tx: b.tx.map((x) => (x.id === t.id ? { ...x, ...p } : x)) };
+  if (!all) {
+    const { fixed, until, day: _, ...one } = base;
+    return { ...b, tx: [...b.tx, { ...one, ...p, id: uid(), from: base.id }] };
+  }
+  const n = { ...base, ...p, day: p.date === t.date ? base.day || +base.date.slice(8, 10) : day };
+  if (!t.virtual) return { ...b, tx: b.tx.map((x) => (x.id === base.id ? n : x)) };
+  n.id = uid();
+  return { ...b, tx: [...b.tx.map((x) => (x.id === base.id ? { ...x, until: prevMonth(mk) } : x.from === base.id && x.date.slice(0, 7) >= mk ? { ...x, from: n.id } : x)), n] };
 }
 // Totaux d'une année (rétrospective)
 export function yearMoney(db, y) {
@@ -140,6 +163,44 @@ function MonthLeftB({ ctx }) {
   );
 }
 
+// Panneau « Modifier » sous une opération : rien n'est enregistré avant OK
+function TxEdit({ ctx, b, t, mk, onClose }) {
+  const [f, setF] = useState({ label: t.label, amount: String(t.amount).replace('.', ','), date: t.date, cat: t.cat });
+  const [all, setAll] = useState(false);
+  const base = t.fixed && !t.virtual ? t : null;
+  // une opération qui revient chaque mois reste dans son mois ; seule sa toute première échéance peut être déplacée
+  const free = !t.sub && !t.from && (!t.fixed || (base && !base.until && all));
+  const last = new Date(+mk.slice(0, 4), +mk.slice(5, 7), 0).getDate();
+  const min = free ? ymd(FIRST) : `${mk}-01`, max = free ? ymd(LAST) : `${mk}-${pad(last)}`;
+  const save = () => {
+    const amount = Math.abs(num(f.amount));
+    if (!amount) { ctx.toast('Indiquez un montant'); return; }
+    if (!f.date) { ctx.toast('Indiquez une date'); return; }
+    if (f.date < min || f.date > max) { ctx.toast(free ? 'Date en dehors de l\'agenda' : `Choisissez une date en ${MONTHS_LONG[+mk.slice(5, 7) - 1].toLowerCase()}`); return; }
+    const p = { label: f.label.trim() || t.label, amount, date: f.date, cat: f.cat };
+    ctx.setDb((x) => ({ ...x, budget: editTx(getB(x), t, mk, p, all) }));
+    ctx.toast(f.date.startsWith(mk) ? 'Opération modifiée ✓' : `Opération déplacée en ${MONTHS_LONG[+f.date.slice(5, 7) - 1].toLowerCase()} ${f.date.slice(0, 4)} ✓`);
+    onClose();
+  };
+  const ok = (e) => e.key === 'Enter' && save();
+  return (
+    <div className="l-edit b-edit">
+      <label>Montant €<input inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} onKeyDown={ok} /></label>
+      <label>Date<input type="date" min={min} max={max} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></label>
+      <label>Libellé<input value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} onKeyDown={ok} /></label>
+      {t.type !== 'in' && !t.sub && <label>Catégorie<select value={f.cat} onChange={(e) => setF({ ...f, cat: e.target.value })}>{b.cats.map((c) => <option key={c.id} value={c.id}>{c.emoji} {c.name}</option>)}</select></label>}
+      {t.fixed && (
+        <div className="b-scope">
+          <button className={all ? '' : 'on'} onClick={() => setAll(false)}>Ce mois-ci seulement</button>
+          <button className={all ? 'on' : ''} onClick={() => setAll(true)}>À partir de ce mois-ci</button>
+        </div>
+      )}
+      {t.sub && <p className="help">Abonnement : le changement s'applique à partir de ce mois-ci, les mois précédents ne bougent pas.</p>}
+      <div className="b-ok"><button className="pri" onClick={save}><Check size={14} /> OK</button><button onClick={onClose}>Annuler</button></div>
+    </div>
+  );
+}
+
 function MonthRightB({ ctx }) {
   const { db, setDb, toast } = ctx;
   const b = getB(db), mk = monthKey(ctx.date);
@@ -147,6 +208,7 @@ function MonthRightB({ ctx }) {
   const today = new Date();
   const defDate = monthKey(today) === mk ? ymd(today) : `${mk}-01`;
   const [f, setF] = useState({ label: '', amount: '', cat: b.cats[1]?.id || b.cats[0]?.id, type: 'out', date: defDate, fixed: false });
+  const [edit, setEdit] = useState(null);
   const add = () => {
     const amount = Math.abs(num(f.amount));
     if (!amount) { toast('Indiquez un montant'); return; }
@@ -155,14 +217,15 @@ function MonthRightB({ ctx }) {
     setF({ ...f, label: '', amount: '', fixed: false });
   };
   const remove = (t) => {
-    if (t.sub) { ctx.toast('Abonnement : modifiez-le ou résiliez-le dans Suivis › Abonnements'); return; }
+    if (t.sub) { ctx.toast('Abonnement : résiliez-le dans Suivis › Abonnements'); return; }
     if (t.virtual || t.fixed) {
       const base = t.virtual ? t.from : t.id;
       if (!window.confirm('Opération fixe : l\'arrêter à partir de ce mois-ci ? (les mois précédents restent)')) return;
-      setDb((x) => ({ ...x, budget: { ...getB(x), tx: getB(x).tx.map((y) => (y.id === base ? (y.date.startsWith(mk) ? null : { ...y, until: prevMonth(mk) }) : y)).filter(Boolean) } }));
+      setDb((x) => ({ ...x, budget: { ...getB(x), tx: getB(x).tx.map((y) => (y.id === base ? (y.date.startsWith(mk) ? null : { ...y, until: prevMonth(mk) }) : y.from === base && y.date.slice(0, 7) >= mk ? null : y)).filter(Boolean) } }));
       return;
     }
     setDb((x) => ({ ...x, budget: { ...getB(x), tx: getB(x).tx.filter((y) => y.id !== t.id) } }));
+    if (t.from && b.tx.some((y) => y.id === t.from)) toast('Modification de ce mois annulée : le montant habituel est de retour');
   };
   const catOf = (id) => b.cats.find((c) => c.id === id);
   return (
@@ -183,12 +246,16 @@ function MonthRightB({ ctx }) {
       <div className="evlist">
         {!tx.length && <p className="help">Aucune opération ce mois-ci. Cochez « Tous les mois » pour le loyer, le salaire ou les abonnements : ils reviendront automatiquement.</p>}
         {tx.map((t) => (
-          <div key={t.id} className="evi">
+          <React.Fragment key={t.id}>
+          <div className="evi">
             <div className="d"><b>{+t.date.slice(8, 10)}</b><span>{MONTHS_LONG[+t.date.slice(5, 7) - 1].slice(0, 4)}</span></div>
-            <div className="t"><b>{t.type === 'in' ? '💶' : catOf(t.cat) ? <CatIcon c={catOf(t.cat)} className="emo-s" /> : '•'} {t.label}</b><span>{t.type === 'in' ? 'Revenu' : catOf(t.cat)?.name || ''}{t.sub ? ' · abonnement' : t.fixed || t.virtual ? ' · tous les mois' : ''}</span></div>
+            <div className="t"><b>{t.type === 'in' ? '💶' : catOf(t.cat) ? <CatIcon c={catOf(t.cat)} className="emo-s" /> : '•'} {t.label}</b><span>{t.type === 'in' ? 'Revenu' : catOf(t.cat)?.name || ''}{t.sub ? ' · abonnement' : t.fixed ? ' · tous les mois' : t.from ? ' · modifié ce mois-ci' : ''}</span></div>
             <b className={t.type === 'in' ? 'pos' : 'neg'}>{t.type === 'in' ? '+' : '−'}{eur(t.amount)}</b>
-            <button className="ib" aria-label="Supprimer" onClick={() => remove(t)}><Trash2 size={15} /></button>
+            <button className="ib" aria-label="Modifier l'opération" title="Modifier" onClick={() => setEdit(edit === t.id ? null : t.id)}><Pencil size={15} /></button>
+            <button className="ib" aria-label="Supprimer l'opération" onClick={() => remove(t)}><Trash2 size={15} /></button>
           </div>
+          {edit === t.id && <TxEdit ctx={ctx} b={b} t={t} mk={mk} onClose={() => setEdit(null)} />}
+          </React.Fragment>
         ))}
       </div>
     </div>
