@@ -6,10 +6,10 @@ import {
 import { THEMES, FONTS, COVERS, TABS, MONTHS, MONTH_COLORS, YEARS, FIRST, LAST, homeDate, clampRange, holidayEvents } from './data.js';
 import { ymd, uid } from './ics.js';
 import { seed, blank } from './seed.js';
-import { merge, syncMerge, merge3 } from './merge.js';
+import { merge, syncMerge, merge3, weight } from './merge.js';
 // rendez-vous : version synchronisée + ceux ajoutés pendant la synchro
 const unionEvents = (synced, now, before) => { const old = new Set(before.map((e) => e.id)); return [...synced, ...now.filter((e) => !old.has(e.id))]; };
-import { idbGet, idbSet, persist } from './store.js';
+import { idbRead, idbSet, persist, snapshot } from './store.js';
 import { PUBLIC_URL } from './config.js';
 import { strokesToText } from './hw.js';
 import { BudgetLeft, BudgetRight } from './budget.jsx';
@@ -21,8 +21,8 @@ import { HandwritePad, useHandwritePad, fillField, setFieldValue, isAddField, su
 import { SuivisLeft, SuivisRight } from './suivis.jsx';
 import { EvPromptCard, EventSheet, Pomodoro, usePomodoro, MonthCover, TemplatesModal, TocModal, BM_COLORS, PAPERS } from './plus.jsx';
 import { Avatar } from './avatar.jsx';
-import { pullClaude, pushClaude, watchClaude, claudeStore } from './csync.js';
-import { syncAll, readG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
+import { claudeRestored, pullClaude, pushClaude, watchClaude, claudeStore } from './csync.js';
+import { syncAll, readG, writeG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
 import { InkLayer, setPressureMode } from './ink.jsx';
 import { PALM_EVENT, penDown } from './palm.js';
 import { PlacedLayer } from './items.jsx';
@@ -213,13 +213,18 @@ export default function App() {
   }, [db]);
   // Au démarrage : reprend la copie IndexedDB si elle est plus récente (gros carnets, stickers importés)
   const ready = useRef(false);
-  const [hydrated, setHydrated] = useState(() => !localStorage.getItem(KEY + '-idb-only'));
+  const [hydrated, setHydrated] = useState(() => !!localStorage.getItem(KEY)); // sinon on attend la copie IndexedDB avant d'afficher ou d'envoyer quoi que ce soit
+  const [loadErr, setLoadErr] = useState(false);
   useEffect(() => {
     persist();
     const lt = +(localStorage.getItem(KEY + '-t') || 0);
-    idbGet(KEY).then((rec) => {
+    idbRead(KEY).then((rec) => {
       if (rec && rec.json && (rec.t > lt || !localStorage.getItem(KEY))) { hist.current.skip = true; setDb(JSON.parse(rec.json)); }
-    }).catch(() => {}).finally(() => { ready.current = true; setHydrated(true); });
+      return true;
+    }).catch(() => !!localStorage.getItem(KEY)).then((ok) => { // illisible et pas d'autre copie : on n'ouvre surtout pas un carnet vierge, il écraserait le vrai
+      if (!ok) { setLoadErr(true); return; }
+      ready.current = true; setHydrated(true);
+    });
   }, []);
   const startV = (() => { try { const v = new URLSearchParams(location.search).get('v'); return ['day', 'week', 'month', 'lists', 'budget'].includes(v) ? v : null; } catch { return null; } })();
   const [open, setOpen] = useState(!!startV);
@@ -441,6 +446,17 @@ export default function App() {
   const [hwTarget, setHwTarget] = useHandwritePad(db.settings.hwFields !== false);
   const toast = useCallback((m) => { setToastMsg(m); clearTimeout(toast.t); toast.t = setTimeout(() => setToastMsg(''), Math.max(2400, String(m).length * 55)); }, []);
   const saveFile = useSaveFile(setFileModal, toast);
+
+  // Copie de sécurité du jour (à l'ouverture), sur cet appareil
+  useEffect(() => { if (hydrated) { const t = setTimeout(() => { if (ready.current && weight(dbRef.current)) snapshot(JSON.stringify(dbRef.current), 'jour-' + ymd(new Date())).catch(() => {}); }, 4000); return () => clearTimeout(t); } return undefined; }, [hydrated]);
+  // Import d'un carnet : l'actuel est gardé en copie de sécurité, et la prochaine synchro n'a pas le droit d'en supprimer une partie
+  const importDb = async (d) => {
+    const cur = dbRef.current;
+    if (weight(cur)) await snapshot(JSON.stringify(cur), 'import-' + new Date().toISOString()).catch(() => {});
+    if (googleAvailable()) writeG({ restored: true });
+    if (csOn.current) claudeRestored();
+    setDb(d);
+  };
 
   // Sauvegarde automatique
   useEffect(() => {
@@ -740,7 +756,7 @@ export default function App() {
   const ctx = {
     db, setDb, date, setDay, setPlaced, addItem, go, nav: step, readImage, saveFile, toast, dual,
     openDrawer: (tab, pin) => setDrawer({ tab, pin }),
-    resetDemo: () => setConfirmReset(true),
+    importDb, resetDemo: () => setConfirmReset(true),
     gs, gSync, gOn, cs, listSel, setListSel, setS, turn, startPomo, openEv: (ref) => { setEvCard(null); setEvSheet(ref); },
   };
   useReminders(db);
@@ -928,6 +944,16 @@ export default function App() {
   };
 
   if (locked) return <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}><LockScreen title={s.title} onUnlock={() => setLocked(false)} /></div>;
+  if (loadErr) return (
+    <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}>
+      <div style={{ font: '17px/1.5 Inter,sans-serif', padding: 24, color: '#6b5a60', maxWidth: 520 }}>
+        <p><b>Ton carnet n'a pas pu être lu sur cet appareil.</b></p>
+        <p>Rien n'a été effacé ni remplacé. Ferme les autres fenêtres de l'agenda, puis réessaie.</p>
+        <button className="pri" style={{ padding: '12px 18px', margin: '12px 0' }} onClick={() => location.reload()}>Réessayer</button>
+        {!window.claude && <p><a href="./secours.html">Ouvrir la page de secours</a></p>}
+      </div>
+    </div>
+  );
   if (!hydrated) return <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}><p style={{ font: '16px Inter,sans-serif', padding: 24, color: '#6b5a60' }}>Ouverture du carnet…</p></div>;
   if (!open) return <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}><Cover s={s} setS={setS} avatar={db.avatar} onOpen={() => setOpen(true)} /></div>;
 
@@ -1142,7 +1168,7 @@ export default function App() {
         <div className="modal">
           <div className="sheet small">
             <b>Remplacer tout le carnet ?</b>
-            <p className="help">Tes pages actuelles seront remplacées. Exporte-les en JSON avant si besoin.</p>
+            <p className="help">Tes pages actuelles seront remplacées. Exporte-les en JSON avant si besoin.{gOn || cs.on ? ' Tant que la synchro est active, un carnet vierge se remplit à nouveau avec tes pages enregistrées.' : ''}</p>
             <div className="sync-act">
               <button onClick={() => setConfirmReset(false)}>Annuler</button>
               <button onClick={() => { setDb(blank()); setConfirmReset(false); toast('Carnet vierge ✓'); }}>Carnet vierge</button>

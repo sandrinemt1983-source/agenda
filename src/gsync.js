@@ -4,7 +4,7 @@
 import { schedFromGoogle } from './schedsync.js';
 import { ymd, parseYmd } from './ics.js';
 import { FIRST, LAST } from './data.js';
-import { syncMerge, merge3 } from './merge.js';
+import { syncMerge, safeMerge, weight } from './merge.js';
 import { idbGet, idbSet } from './store.js';
 const BASE = 'agenda-digital-sync-base'; // dernier état commun (pour la fusion à trois voies)
 import { GOOGLE_CLIENT_ID } from './config.js';
@@ -178,7 +178,8 @@ async function syncCalendar(db, onStep, skipPush) {
   const kept = pulled.filter((g) => !(g.rid && masters.has(g.rid))).map((g) => { const o = prevBy.get(g.gid); return o && o.ecal && !g.ecal ? { ...g, ecal: o.ecal } : g; });
   events = events.map((e) => { const i = e.rrule && !e.dirty && inst.get(e.gid); return i && (i.title !== e.title || i.location !== e.location) ? { ...e, title: i.title, location: i.location } : e; });
   events = [...events.filter((e) => !e.gid || e.acct || !inWin(e) || e.dirty || (e.rrule && inst.has(e.gid))), ...kept.filter((g) => !events.some((e) => e.dirty && e.gid === g.gid))];
-  return schedFromGoogle(pre, { ...db, events, gDel: (db.gDel || []).filter((x) => x.startsWith('acct:')) });
+  return schedFromGoogle(readG().restored ? { ...pre, events: pre.events.filter((e) => events.some((x) => x.gid === e.gid)) } : pre, { // carnet importé : le texte écrit reste même si le rendez-vous n'est plus dans Google
+     ...db, events, gDel: (db.gDel || []).filter((x) => x.startsWith('acct:')) });
 }
 
 // ---------- Carnet complet (Drive, dossier privé de l'appli) ----------
@@ -238,15 +239,19 @@ export async function syncAll(db, { onStep = () => {}, ask, confirmPush, quick =
   const seen = { ...(st.peers || {}) };
   let cur = db;
   const localChanged = hashDb(db) !== st.localHash;
+  const wasEmpty = !weight(db);
   for (const f of files) {
-    if (f.name === myName() || seen[f.name] === f.modifiedTime) continue;
+    // carnet vide ici : toutes les copies sont relues, même la sienne, pour le retrouver
+    if (!wasEmpty && (f.name === myName() || seen[f.name] === f.modifiedTime)) continue;
     // l'ancien fichier commun déjà intégré lors des synchros précédentes
-    if (f.name === FILE && st.remoteTime === f.modifiedTime) { seen[f.name] = f.modifiedTime; continue; }
+    if (!wasEmpty && f.name === FILE && st.remoteTime === f.modifiedTime) { seen[f.name] = f.modifiedTime; continue; }
     onStep('Récupération des modifications de l\'autre appareil…');
     const r = await api(`${DRV}/${f.id}?alt=media`);
     if (!r || !r.settings || !r.days) { seen[f.name] = f.modifiedTime; continue; }
-    const base = await getBase(f.name);
-    if (base) cur = merge3(base, cur, r);
+    const base = st.restored ? null : await getBase(f.name);
+    if (wasEmpty || !weight(r)) cur = safeMerge(null, cur, r); // un carnet vide n'efface jamais un carnet rempli
+    else if (st.restored) cur = syncMerge(cur, r); // carnet importé : on complète, sans rien supprimer
+    else if (base) cur = safeMerge(base, cur, r);
     else if (!localChanged && st.localHash) cur = syncMerge(r, cur); // cet appareil n'a rien changé : l'autre version gagne, rien n'est perdu
     else {
       // toute première rencontre avec cet appareil
@@ -279,11 +284,11 @@ export async function syncAll(db, { onStep = () => {}, ask, confirmPush, quick =
 
 async function saveNotebook(cur, onStep, files) {
   const json = JSON.stringify(cur), h = hashDb(cur), st = readG();
-  if (h === st.localHash && st.ownId) { writeG({ lastSync: Date.now() }); return cur; } // rien de nouveau ici : pas d'envoi
+  if (h === st.localHash && st.ownId) { writeG({ lastSync: Date.now(), restored: false }); return cur; } // rien de nouveau ici : pas d'envoi
   onStep('Enregistrement du carnet sur Google…');
   const mine = (files || await listCarnets()).find((f) => f.name === myName());
   const saved = await uploadFile(mine?.id || st.ownId || null, json, myName());
-  writeG({ ownId: saved.id, localHash: h, lastSync: Date.now() });
+  writeG({ ownId: saved.id, localHash: h, lastSync: Date.now(), restored: false });
   return cur;
 }
 
