@@ -60,6 +60,42 @@ site=f'''<!DOCTYPE html>
 </body>
 </html>'''
 open(f'{S}/index.html','w').write(site)
+# 3) Page de secours : retrouve les copies du carnet sans ouvrir l'agenda (même adresse, donc mêmes données)
+sec=open(f'{D}/secours.js').read(); open(f'{S}/secours.js','w').write(sec)
+sver=hashlib.sha256(sec.encode()).hexdigest()[:10]
+open(f'{S}/secours.html','w').write(f'''<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Secours : retrouver mon carnet</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="{csp}">
+<style>
+[hidden]{{display:none!important}}
+body{{font:17px/1.5 system-ui,sans-serif;color:#3d3035;background:#fbf3f1;margin:0;padding:20px;max-width:640px;margin:auto}}
+h1{{font-size:24px;line-height:1.25}} p{{margin:6px 0}}
+button{{font:inherit;font-weight:600;padding:12px 16px;border-radius:12px;border:1px solid #c98a96;background:#fff;color:#7a3645;margin:8px 0}}
+#google{{width:100%;background:#a8485c;border-color:#a8485c;color:#fff}} button:disabled{{opacity:.5}}
+#state{{background:#fff;border-radius:12px;padding:12px;margin:12px 0}}
+.copy{{background:#fff;border:1px solid #ead5d3;border-radius:14px;padding:14px;margin:12px 0}} .best{{border:2px solid #4f8a6a}}
+input{{font:inherit;padding:10px;border-radius:10px;border:1px solid #c98a96}}
+</style>
+</head>
+<body>
+<h1>Retrouver mon carnet</h1>
+<p>Cette page cherche les copies de ton carnet. Elle n'efface rien et ne remplace rien.</p>
+<form id="pin" hidden><label>Ton code de verrouillage<br><input id="code" type="password" inputmode="numeric" autocomplete="off"></label> <button>Ouvrir</button></form>
+<div id="state" role="status">Recherche…</div>
+<div id="main" hidden>
+<button id="google">Chercher aussi sur Google</button>
+<div id="list"></div>
+<div id="sum" hidden><button id="copy">Copier le résumé</button></div>
+</div>
+<script src="secours.js?v={sver}" defer></script>
+</body>
+</html>''')
 json.dump({"id":"./","name":"Mon Agenda 2026/2027","short_name":"Mon Agenda","description":"Agenda digital pastel 2026/2027","start_url":"./","scope":"./","display":"fullscreen","display_override":["fullscreen","standalone"],"background_color":"#efd9d8","theme_color":"#efd9d8","orientation":"any","lang":"fr",
  "shortcuts":[{"name":"Aujourd'hui","short_name":"Jour","url":"./?v=day","icons":[{"src":"icon-192.png","sizes":"192x192"}]},{"name":"Ma semaine","short_name":"Semaine","url":"./?v=week","icons":[{"src":"icon-192.png","sizes":"192x192"}]},{"name":"Ce mois-ci","short_name":"Mois","url":"./?v=month","icons":[{"src":"icon-192.png","sizes":"192x192"}]},{"name":"Mes listes","short_name":"Listes","url":"./?v=lists","icons":[{"src":"icon-192.png","sizes":"192x192"}]}],
  "icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]},open(f'{S}/manifest.webmanifest','w'),ensure_ascii=False,indent=1)
@@ -73,6 +109,7 @@ self.addEventListener('fetch', (e) => {{
   const u = new URL(r.url);
   const fonts = u.hostname === 'fonts.googleapis.com' || u.hostname === 'fonts.gstatic.com';
   if (u.origin !== location.origin && !fonts) return;
+  if (/\\/secours\\.(html|js)$/.test(u.pathname)) return; // page de secours : toujours en direct, jamais à la place de l'agenda
   if (r.mode === 'navigate') {{
     e.respondWith(fetch(r).then((res) => {{ const c = res.clone(); caches.open(CACHE).then((x) => x.put('./index.html', c)); return res; }}).catch(() => caches.match('./index.html')));
     return;
