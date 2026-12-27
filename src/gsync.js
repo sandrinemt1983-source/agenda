@@ -249,8 +249,10 @@ export async function syncAll(db, { onStep = () => {}, ask, confirmPush, quick =
     const r = await api(`${DRV}/${f.id}?alt=media`);
     if (!r || !r.settings || !r.days) { seen[f.name] = f.modifiedTime; continue; }
     const base = st.restored ? null : await getBase(f.name);
-    if (wasEmpty || !weight(r)) cur = safeMerge(null, cur, r); // un carnet vide n'efface jamais un carnet rempli
-    else if (st.restored) cur = syncMerge(cur, r); // carnet importé : on complète, sans rien supprimer
+    // carnet importé : c'est lui qui fait foi. Les copies déjà présentes servent seulement de repère (de vieilles pages
+    // supprimées ne reviennent pas) ; les changements faits ensuite sur les autres appareils seront bien repris
+    if (st.restored && !wasEmpty) { /* rien à prendre */ }
+    else if (wasEmpty || !weight(r)) cur = safeMerge(null, cur, r); // un carnet vide n'efface jamais un carnet rempli
     else if (base) cur = safeMerge(base, cur, r);
     else if (!localChanged && st.localHash) cur = syncMerge(r, cur); // cet appareil n'a rien changé : l'autre version gagne, rien n'est perdu
     else {
