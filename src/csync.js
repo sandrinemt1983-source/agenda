@@ -5,7 +5,7 @@
 // Chaque appareil écrit SA copie (d-<appareil>) découpée en morceaux de moins de 256 Ko,
 // et ne réécrit que les morceaux qui ont changé. Les copies des autres appareils sont fusionnées
 // à trois voies (merge3) avec, pour chacun, la dernière version déjà intégrée.
-import { merge3, syncMerge } from './merge.js';
+import { safeMerge, syncMerge } from './merge.js';
 import { idbGet, idbSet } from './store.js';
 
 const MAXB = 200000; // octets par morceau (limite du document : 256 Kio)
@@ -146,12 +146,12 @@ export async function pullClaude(cur) {
     if (!r) { pending = true; continue; }
     if (!r.settings || !r.days) { seen[peer] = m.hash; continue; }
     const b = await idbGet(BASE + peer).catch(() => null);
-    if (b?.json) out = merge3(JSON.parse(b.json), out, r);
+    if (b?.json && !readSt().restored) out = safeMerge(JSON.parse(b.json), out, r);
     else out = isEmptyDb(out) && !st.hash ? r : syncMerge(out, r); // première rencontre : on réunit les deux carnets
     await idbSet(BASE + peer, { json: JSON.stringify(r) }).catch(() => {});
     seen[peer] = m.hash; seenT[peer] = m.t || 0;
   }
-  writeSt({ seen, seenT });
+  writeSt({ seen, seenT, restored: false });
   return { db: out, retry: pending };
 }
 
@@ -164,4 +164,5 @@ export async function watchClaude(cb, onErr) {
     if (snap.docs.some((d) => d.exists && d.id.startsWith('d-') && d.id !== mine && d.data().hash !== (st.seen || {})[d.id.slice(2)])) cb();
   }, (e) => onErr && onErr(e));
 }
+export const claudeRestored = () => writeSt({ restored: true }); // carnet importé : prochaine fusion sans aucune suppression
 export const claudeLast = () => readSt().last || 0;

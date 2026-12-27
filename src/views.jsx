@@ -766,7 +766,7 @@ export function SyncRight({ ctx }) {
     try {
       const d = JSON.parse(txt);
       if (!d || !d.settings || !d.days) throw new Error('format');
-      setDb(d); toast('Carnet importé ✓'); setPaste('');
+      ctx.importDb(d); toast('Carnet importé ✓'); setPaste('');
     } catch { toast('Fichier JSON non reconnu'); }
   };
   const copy = async () => { try { await navigator.clipboard.writeText(JSON.stringify(db)); toast('Carnet copié dans le presse-papiers'); } catch { toast('Copie refusée par le navigateur'); } };

@@ -122,3 +122,20 @@ export function merge3(b, l, r) {
   if (Array.isArray(l) && Array.isArray(r)) return mergeArr(Array.isArray(b) ? b : [], l, r);
   return l; // même valeur modifiée des deux côtés : cet appareil gagne
 }
+
+// ---------- Garde-fou : un carnet vide ne doit jamais effacer un carnet rempli ----------
+const filled = (v) => (typeof v === 'string' ? v.trim() !== '' : Array.isArray(v) ? v.some(filled) : isObj(v) ? Object.values(v).some(filled) : v === true || typeof v === 'number');
+const total = (o) => Object.values(o || {}).reduce((a, x) => a + (x?.length || 0), 0);
+// Nombre d'éléments écrits ou posés par l'utilisatrice (sans les rendez-vous, qui reviennent tout seuls de Google)
+export const weight = (db) => total(db.ink) + total(db.placed)
+  + [db.days, db.weekNotes, db.monthNotes].reduce((a, o) => a + Object.values(o || {}).filter(filled).length, 0)
+  + (db.notebook || []).filter((n) => filled(n.title) || filled(n.text)).length
+  + (db.custom || []).length + (db.lists || []).reduce((a, l) => a + (l.items?.length || 0), 0) + (db.budget?.tx?.length || 0);
+export function safeMerge(base, local, remote) {
+  const wl = weight(local), wr = weight(remote);
+  if (!wr && wl) return local; // l'autre appareil est vide : on ne lui prend rien
+  if (!wl && wr) return syncMerge(remote, local); // cet appareil est vide : il reprend tout
+  const out = base ? merge3(base, local, remote) : syncMerge(local, remote);
+  const w = weight(out), max = Math.max(wl, wr);
+  return base && max - w > 20 && w < max / 2 ? syncMerge(local, remote) : out; // plus de la moitié disparaîtrait : on réunit sans rien supprimer
+}

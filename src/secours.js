@@ -66,7 +66,7 @@ async function scanDevice() {
   if (err) notes.push('mémoire longue illisible (' + err + ')');
   for (const [k, v] of rows) {
     if (typeof v?.json !== 'string') continue;
-    add(KEYS.includes(k) ? 'Cet appareil (mémoire longue)' : "Copie de l'autre appareil gardée ici", v.t || 0, v.json);
+    add(KEYS.includes(k) ? 'Cet appareil (mémoire longue)' : k.startsWith('agenda-digital-snap:') ? 'Copie de sécurité de cet appareil' : "Copie de l'autre appareil gardée ici", v.t || 0, v.json);
   }
   return notes;
 }
