@@ -751,6 +751,8 @@ function GoogleBox({ ctx }) {
             <p key={em} className="help">Autre compte : <b>{em}</b> <button className="ghost" onClick={() => { if (window.confirm(`Retirer ${em} ? Ses rendez-vous restent dans Google Agenda.`)) { removeAccount(em); ctx.setDb((x) => ({ ...x, events: x.events.filter((e) => e.acct !== em || !e.gid) })); force((n) => n + 1); } }}>Retirer</button></p>
           ))}
           <button disabled={gs.busy} onClick={async () => { try { const em = await addAccount(); toast(`${em} ajouté ✓`); force((n) => n + 1); gSync(); } catch (e) { toast(e.message); } }}><Plus size={14} /> Ajouter un autre compte Google</button>
+          <div className="sync-act"><button className={ctx.db.settings.taskCal ? 'pri' : ''} aria-pressed={!!ctx.db.settings.taskCal} onClick={() => { const on = !ctx.db.settings.taskCal; ctx.setS({ taskCal: on }); toast(on ? 'Tes tâches du jour iront dans le widget ✓' : 'Tes tâches ne vont plus dans le widget'); }}><Check size={14} /> Tâches du jour dans le widget : {ctx.db.settings.taskCal ? 'oui' : 'non'}</button></div>
+          <p className="help">Une seule ligne « Tâches 2/5 », avec le nom des tâches, est tenue à jour en haut de la journée dans ton Google Agenda. Le widget la lit.</p>
         </div>
       )}
       <p className="help">{gs.busy ? gs.step : last ? `Dernière synchro : ${last}` : 'Pas encore synchronisé sur cet appareil.'}</p>

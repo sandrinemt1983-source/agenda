@@ -22,7 +22,7 @@ import { SuivisLeft, SuivisRight } from './suivis.jsx';
 import { EvPromptCard, EventSheet, Pomodoro, usePomodoro, MonthCover, TemplatesModal, TocModal, BM_COLORS, PAPERS } from './plus.jsx';
 import { Avatar } from './avatar.jsx';
 import { claudeRestored, pullClaude, pushClaude, watchClaude, claudeStore } from './csync.js';
-import { syncAll, readG, writeG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
+import { syncAll, syncTasksNow, readG, writeG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
 import { InkLayer, setPressureMode } from './ink.jsx';
 import { PALM_EVENT, penDown } from './palm.js';
 import { PlacedLayer } from './items.jsx';
@@ -443,6 +443,12 @@ export default function App() {
     changeT.current = setTimeout(() => autoRef.current(), 10e3);
     return undefined;
   }, [db]);
+  // tâche cochée, ajoutée ou retirée : la ligne « Tâches » lue par le widget part 3 s après, sans attendre la synchro du carnet
+  useEffect(() => {
+    if (!hydrated || !gOn || !db.settings.taskCal) return undefined;
+    const t = setTimeout(() => syncTasksNow(dbRef.current), 3000);
+    return () => clearTimeout(t);
+  }, [hydrated, gOn, db.days, db.recur, db.settings.taskCal]);
   useEffect(() => {
     const v = () => {
       if (csOn.current) csRef.current(); // en quittant l'appli : envoi immédiat ; au retour : nouvelles de l'autre appareil
