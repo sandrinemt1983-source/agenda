@@ -845,7 +845,21 @@ a.ib { text-decoration: none; display: grid; place-items: center; }
   .book.narrow .toptabs { padding: 0 6px 0 4px; }
 }
 .more-sheet .more-it { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 8px; font: 600 16px 'Inter'; border-bottom: 1px solid #f2e7ea; text-align: left; color: #3a2f33; }
-.desk.narrow { align-items: start; padding-top: 12px; }
+.desk.narrow { align-items: start; justify-items: center; padding: 6px 0 4px; }
+.book.narrow .pbox { overflow: hidden; border-radius: 10px; }
+.desk.narrow .pager { padding-top: 4px; }
+.desk.narrow .pager button { width: 46px; height: 40px; } .desk.narrow .pager .pz { width: auto; }
+/* Téléphone couché : la page large défile sous le doigt */
+.desk.land { overflow-y: auto; } .desk.land.zoomed { overflow: hidden; }
+.app:has(.desk.land) .bar { height: 44px; } .app:has(.desk.land) .phonenav { padding-top: 2px; padding-bottom: max(2px, calc(env(safe-area-inset-bottom) - 8px)); }
+.app:has(.desk.land) .phonenav button { flex-direction: row; min-height: 40px; gap: 6px; }
+/* Téléphone : ce qui flotte en bas passe au-dessus des onglets */
+.app:has(.phonenav) .pomo, .app:has(.phonenav) .evcard { bottom: calc(66px + env(safe-area-inset-bottom)); }
+.drawer { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+/* iPhone, agenda ouvert depuis son icône : iOS annonce une hauteur trop courte (100dvh) et laisse une bande vide en bas ; 100vh est la bonne */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone), (display-mode: fullscreen) { html, body, #root, .app { height: 100vh; } }
+}
 .seg.emode button { padding: 0 10px; font-size: 13px; }
 .rc-box { margin-top: 6px; }
 .rc-box.inline { flex-basis: 100%; margin: 0; }
@@ -895,3 +909,5 @@ button.cat-ic { cursor: pointer; border-radius: 8px; }
 .modal .sheet.catpick .cp-act button.pri { background: #8a4b55; color: #fff; }
 .catpick .cp-own { font: 600 13px 'Inter'; display: inline-flex; gap: 6px; align-items: center; }
 .catpick .cp-own input { width: 3.2em; font-size: 20px; text-align: center; border: 1.5px solid #efe3e6; border-radius: 8px; padding: 2px; }
+.app:has(.phonenav) .toast { width: max-content; border-radius: 20px; }
+.desk.narrow .pager { white-space: nowrap; }

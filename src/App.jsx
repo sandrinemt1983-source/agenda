@@ -187,6 +187,16 @@ function readImage(file, max, type) {
 }
 
 // ---------- Mesure de l'espace disponible ----------
+// Marges vides d'une page (gauche, droite, en unités de page), pour l'agrandir sur téléphone : le texte commence à 7 % et 5 %
+// des bords ; un trait ou un sticker posé dans la marge la réduit d'autant, pour rester entièrement visible.
+function freeMargins(items, strokes, side) {
+  let l = side === 0 ? 0.052 : 0.032, r = side === 0 ? 0.032 : 0.052;
+  const keep = (a, b) => { l = Math.min(l, a - 0.008); r = Math.min(r, 1 - b - 0.008); };
+  for (const it of items || []) { const hw = (it.w / 200) * (it.rot ? 1.25 : 1); keep(it.x / 100 - hw, it.x / 100 + hw); }
+  for (const st of strokes || []) if (st.tool !== 'eraser') { const e = st.size / 1000; for (const p of st.points) keep(p[0] - e, p[0] + e); }
+  return [Math.max(0, l) * DW, Math.max(0, r) * DW];
+}
+
 function useBox(ref, dep) {
   const [b, setB] = useState({ w: 800, h: 600 });
   useEffect(() => {
@@ -297,7 +307,7 @@ export default function App() {
   const history = useRef([]);
   const lastPage = useRef(null);
   const area = useRef(null);
-  const box = useBox(area, open);
+  const box = useBox(area, `${open} ${hydrated} ${locked}`); // remesurer dès que le bureau apparaît (après le chargement ou le code)
 
   dbRef.current = db;
   const gOn = googleAvailable() && !!clientId() && !!readG().connected;
@@ -484,22 +494,16 @@ export default function App() {
   const setS = (p) => setDb((x) => ({ ...x, settings: { ...x.settings, ...p } }));
 
   // Mise en page : double page en paysage large, sinon page unique
-  const dual = box.w > box.h && box.w >= 760;
-  const phone = !dual && box.w < 520; // téléphone : onglets en bas d'écran, page sur toute la largeur
+  // téléphone couché : la double page serait minuscule, on montre une page large qui défile vers le bas
+  // (taille de l'écran et non de la fenêtre : le clavier d'une tablette ne doit pas déclencher ce mode)
+  const land = box.w > box.h && box.w >= 520 && Math.min(screen.width, screen.height) < 500;
+  const dual = !land && box.w > box.h && box.w >= 760;
+  const phone = land || (!dual && box.w < 520); // téléphone : onglets en bas d'écran, page sur toute la largeur
   const TAB_H = phone ? 0 : 38, SIDE_W = phone ? 0 : dual ? 40 : 30, SPINE = dual ? 34 : 0;
   // Les pages ont TOUJOURS le même format et la même mise en page (celle de la tablette, 504 × 700),
   // simplement mises à l'échelle de l'écran : l'écriture et les stickers restent exactement à leur place
   // sur la tablette, l'iPhone et l'ordinateur.
   const AR = DW / DH, narrow = phone;
-  let pageH;
-  if (dual) { pageH = Math.min(box.h - TAB_H - 10, (box.w - SIDE_W - SPINE - 16) / 2 / AR); }
-  else {
-    const aw = box.w - SIDE_W - (narrow ? 8 : 22), ah = box.h - TAB_H - (narrow ? 44 : 50);
-    pageH = Math.min(ah, aw / AR);
-  }
-  pageH = Math.max(240, Math.floor(pageH)); const pageW = Math.floor(pageH * AR);
-  const pk_ = pageH / DH; // échelle d'affichage
-
   const dated = ['day', 'week', 'month'].includes(view);
   const notebook = notebookOf(db);
   const noteI = Math.max(0, notebook.findIndex((n) => n.id === s.noteCur));
@@ -507,6 +511,24 @@ export default function App() {
   const period = view === 'day' ? ymd(date) : view === 'week' ? ymd(mondayOf(date)) : view === 'month' ? `${date.getFullYear()}-${date.getMonth() + 1}`
     : view === 'vision' ? boardId : view === 'notes' ? notebook[noteI].id : '';
   const pk = (side) => `${view}:${period}:${side}`;
+
+  // Téléphone debout : on agrandit la page en laissant hors de l'écran ses marges vides (jamais un texte, un trait ou un sticker)
+  const free = phone && !land ? freeMargins(db.placed[pk(idx)], db.ink[pk(idx)], idx) : [0, 0];
+  let pageH, cutL = 0;
+  if (land) { pageH = Math.min(620, box.w - 24) / AR; }
+  else if (phone) {
+    const k = Math.min((box.h - 54) / DH, box.w / (DW - free[0] - free[1]));
+    pageH = DH * k;
+    const cut = Math.max(0, DW - box.w / k), sum = free[0] + free[1];
+    if (sum) cutL = (cut * free[0]) / sum;
+  } else if (dual) { pageH = Math.min(box.h - TAB_H - 10, (box.w - SIDE_W - SPINE - 16) / 2 / AR); }
+  else {
+    const aw = box.w - SIDE_W - 22, ah = box.h - TAB_H - 50;
+    pageH = Math.min(ah, aw / AR);
+  }
+  pageH = Math.max(240, Math.floor(pageH)); const pageW = Math.floor(pageH * AR);
+  const pk_ = pageH / DH; // échelle d'affichage
+  const visW = phone && !land ? Math.min(pageW, box.w) : pageW; // largeur visible de la page
 
   const step = (dir) => {
     if (view === 'notes') {
@@ -797,7 +819,7 @@ export default function App() {
   const zoomRef = useRef(zoom); zoomRef.current = zoom;
   const bookRef = useRef(null);
   const zg = useRef({ pts: new Map(), base: null, tap: 0 });
-  useEffect(() => { setZoom({ s: 1, x: 0, y: 0 }); }, [view, date, idx, dual]);
+  useEffect(() => { setZoom({ s: 1, x: 0, y: 0 }); if (area.current) area.current.scrollTop = 0; }, [view, date, idx, dual, land]);
   const zRebase = () => {
     const g = zg.current, p = [...g.pts.values()], z = zoomRef.current;
     const r = bookRef.current.getBoundingClientRect();
@@ -923,7 +945,7 @@ export default function App() {
     const P = PAGES[side];
     const key = pk(side);
     return (
-      <div key={key} className="pbox" style={{ width: pageW, height: pageH }}><div className="pscale" style={{ width: DW, height: DH, transform: `scale(${pk_})` }}>
+      <div key={key} className="pbox" style={{ width: visW, height: pageH }}><div className="pscale" style={{ left: -cutL * pk_, width: DW, height: DH, transform: `scale(${pk_})` }}>
       <div key={key + anim} className={'page ' + (side === 0 ? 'left' : 'right') + visionBg + (s.paper && view !== 'vision' ? ' tex-' + s.paper : '') + (dual ? ' dualp ' : ' single ') + anim}
         style={{ width: DW, height: DH }} data-key={key}
         onPointerDown={(e) => { lastPage.current = key; if (!e.target.closest('.item,.itemtools')) setSelected(null); }}>
@@ -1022,8 +1044,8 @@ export default function App() {
         </div>
       )}
 
-      <main ref={area} className={'desk' + (zoom.s > 1 ? ' zoomed' : '') + (narrow ? ' narrow' : '') + (mode === 'pen' ? ' inking' : '')} onPointerDownCapture={(e) => { penFirst(e); zCap(e); }} onPointerDown={swDown} onPointerUp={swUp} onPointerMove={zMove} onPointerCancel={zUp} onTouchStart={tStart} onTouchMove={tMove} onTouchEnd={tEnd}>
-        <div ref={bookRef} className={'book' + (narrow ? ' narrow' : '')} style={{ width: dual ? pageW * 2 + SPINE + SIDE_W : pageW + SIDE_W + (narrow ? 0 : 14), transform: zoom.s > 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : undefined, transformOrigin: '0 0' }}>
+      <main ref={area} className={'desk' + (zoom.s > 1 ? ' zoomed' : '') + (narrow ? ' narrow' : '') + (land ? ' land' : '') + (mode === 'pen' ? ' inking' : '')} onPointerDownCapture={(e) => { penFirst(e); zCap(e); }} onPointerDown={swDown} onPointerUp={swUp} onPointerMove={zMove} onPointerCancel={zUp} onTouchStart={tStart} onTouchMove={tMove} onTouchEnd={tEnd}>
+        <div ref={bookRef} className={'book' + (narrow ? ' narrow' : '')} style={{ width: dual ? pageW * 2 + SPINE + SIDE_W : visW + SIDE_W + (narrow ? 0 : 14), transform: zoom.s > 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : undefined, transformOrigin: '0 0' }}>
           {!narrow && <nav className="toptabs scroll" style={{ height: TAB_H }}>
             {TABS.map((t) => (
               <button key={t.id} className={(view === t.id ? 'on' : '') + (s0.tabDeco !== false ? ' tdeco tp' + (TABS.indexOf(t) % 4) : '')} style={{ background: t.color }} onClick={() => go(t.id)}>{s0.tabDeco !== false && <span className="ti">{t.ic}</span>}{t.label}</button>
@@ -1047,7 +1069,7 @@ export default function App() {
           {!dual && (
             <div className="pager">
               <button onClick={() => turn(-1)} aria-label="Page précédente"><ChevronLeft size={18} /></button>
-              {narrow && <button className={'pz' + (zoom.s > 1 ? ' on' : '')} onClick={() => setZoom(zoom.s > 1 ? { s: 1, x: 0, y: 0 } : { s: 2, x: -pageW / 2, y: 0 })} aria-label="Loupe"><Search size={16} /><b>{zoom.s > 1 ? 'Taille normale' : 'Loupe ×2'}</b></button>}
+              {narrow && <button className={'pz' + (zoom.s > 1 ? ' on' : '')} onClick={() => setZoom(zoom.s > 1 ? { s: 1, x: 0, y: 0 } : { s: 2, x: -visW / 2, y: 0 })} aria-label="Loupe"><Search size={16} /><b>{zoom.s > 1 ? 'Taille normale' : 'Loupe ×2'}</b></button>}
               <span>{idx === 0 ? 'Page gauche' : 'Page droite'}{narrow ? '' : ' · balayez pour tourner'}</span>
               <button onClick={() => turn(1)} aria-label="Page suivante"><ChevronRight size={18} /></button>
             </div>
