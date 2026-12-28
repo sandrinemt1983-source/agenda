@@ -6,6 +6,7 @@ import { ymd, parseYmd } from './ics.js';
 import { FIRST, LAST } from './data.js';
 import { syncMerge, safeMerge, weight } from './merge.js';
 import { idbGet, idbSet } from './store.js';
+import { isTaskEvent, pushTasks } from './tasksync.js';
 const BASE = 'agenda-digital-sync-base'; // dernier état commun (pour la fusion à trois voies)
 import { GOOGLE_CLIENT_ID } from './config.js';
 
@@ -126,7 +127,7 @@ const inWin = (e) => new Date(e.end || e.start) >= winStart && new Date(e.start)
 // Rendez-vous créés dans le carnet et pas encore envoyés à Google
 export const toPush = (db) => db.events.filter((e) => !e.gid && !e.acct && e.source === 'carnet' && !e.noPush && !String(e.id).startsWith('ferie-'));
 
-async function syncCalendar(db, onStep, skipPush) {
+async function syncCalendar(db, onStep, skipPush, found = {}) {
   let events = [...db.events];
   const pending = skipPush ? [] : toPush(db);
   for (let i = 0; i < pending.length; i++) {
@@ -165,7 +166,7 @@ async function syncCalendar(db, onStep, skipPush) {
       const q = new URLSearchParams({ timeMin: winStart.toISOString(), timeMax: winEnd.toISOString(), singleEvents: 'true', maxResults: '2500', ...(page ? { pageToken: page } : {}) });
       const r = await api(`${calUrl(cal.id)}?${q}`, {}, !cal.primary);
       if (!r) break;
-      (r.items || []).filter((g) => g.status !== 'cancelled' && g.start).forEach((g) => pulled.push(fromG(g, cal)));
+      (r.items || []).filter((g) => g.status !== 'cancelled' && g.start).forEach((g) => { if (!isTaskEvent(g)) pulled.push(fromG(g, cal)); else if (cal.primary) found.tasks = g; });
       page = r.nextPageToken || '';
     } while (page);
   }
@@ -229,11 +230,19 @@ const baseKey = (name) => `${BASE}:${name}`;
 async function getBase(name) { try { const b = await idbGet(baseKey(name)); return b && b.json ? JSON.parse(b.json) : null; } catch { return null; } }
 async function setBase(name, json) { try { await idbSet(baseKey(name), { json }); } catch { /* */ } }
 
+// Tâches du jour pour le widget : un échec ici ne doit jamais bloquer la synchro du carnet
+async function syncTasks(db, seen) {
+  try { const last = readG().tasks || '', now = await pushTasks(db, { api, json, url: CAL, last, seen }); if (now !== last) writeG({ tasks: now }); } catch { /* repris à la prochaine synchro */ }
+}
+
+export const syncTasksNow = async (db) => { if (hasToken()) await syncTasks(db); };
+
 // ask(question) -> 'merge' | 'remote' | 'local' | 'skip'
 export async function syncAll(db, { onStep = () => {}, ask, confirmPush, quick = false }) {
   const st = readG();
   onStep('Connexion à Google…');
   await getToken();
+  if (document.visibilityState === 'hidden') await syncTasks(db); // on quitte l'appli : les tâches cochées partent en premier
   onStep('Lecture du carnet enregistré sur Google…');
   const files = await listCarnets();
   const seen = { ...(st.peers || {}) };
@@ -278,9 +287,11 @@ export async function syncAll(db, { onStep = () => {}, ask, confirmPush, quick =
       else if (!ok) cur = { ...cur, events: cur.events.map((e) => (pending.some((p) => p.id === e.id) ? { ...e, noPush: true } : e)) };
       if (!skipPush) writeG({ pushAsked: true });
     }
-    cur = await syncCalendar(cur, onStep, skipPush);
+    const found = { tasks: null };
+    cur = await syncCalendar(cur, onStep, skipPush, found);
+    await syncTasks(cur, found.tasks);
     for (const email of extras()) if (hasXToken(email)) cur = await syncExtra(cur, email, onStep);
-  }
+  } else await syncTasks(cur);
   return saveNotebook(cur, onStep, files);
 }
 
@@ -358,7 +369,7 @@ async function syncExtra(db, email, onStep) {
   do {
     const q = new URLSearchParams({ timeMin: winStart.toISOString(), timeMax: winEnd.toISOString(), singleEvents: 'true', maxResults: '2500', ...(page ? { pageToken: page } : {}) });
     const r = await xapi(email, `${url}?${q}`);
-    (r.items || []).filter((g) => g.status !== 'cancelled' && g.start).forEach((g) => pulled.push(fromX(g, email)));
+    (r.items || []).filter((g) => g.status !== 'cancelled' && g.start && !isTaskEvent(g)).forEach((g) => pulled.push(fromX(g, email)));
     page = r.nextPageToken || '';
   } while (page);
   events = [...events.filter((e) => !(e.acct === email && e.gid) || !inWin(e)), ...pulled];
