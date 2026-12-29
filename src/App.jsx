@@ -23,6 +23,7 @@ import { EvPromptCard, EventSheet, Pomodoro, usePomodoro, MonthCover, TemplatesM
 import { Avatar } from './avatar.jsx';
 import { claudeRestored, pullClaude, pushClaude, watchClaude, claudeStore } from './csync.js';
 import { syncAll, syncTasksNow, readG, writeG, hasToken, googleAvailable, clientId, loadGis, missingExtras, syncOneExtra } from './gsync.js';
+import { EmptyStart, InstallButton, isNew } from './start.jsx';
 import { InkLayer, setPressureMode } from './ink.jsx';
 import { PALM_EVENT, penDown } from './palm.js';
 import { PlacedLayer } from './items.jsx';
@@ -258,6 +259,7 @@ export default function App() {
   const [progOpen, setProgOpen] = useState(false);
   const [tplOpen, setTplOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [emptyAsk, setEmptyAsk] = useState(() => !isNew());
   const [navOpen, setNavOpen] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
   const [mCover, setMCover] = useState(false);
@@ -983,7 +985,12 @@ export default function App() {
     </div>
   );
   if (!hydrated) return <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}><p style={{ font: '16px Inter,sans-serif', padding: 24, color: '#6b5a60' }}>Ouverture du carnet…</p></div>;
-  if (!open) return <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}><Cover s={s} setS={setS} avatar={db.avatar} onOpen={() => setOpen(true)} /></div>;
+  const emptyStart = emptyAsk && !window.claude && !weight(db) && (
+    <EmptyStart google={googleAvailable() && !!clientId()} busy={gs.busy} step={gs.step} onNew={() => setEmptyAsk(false)}
+      onGoogle={async () => { setOpen(true); await gSync(); if (!weight(dbRef.current)) toast('Pas de carnet trouvé sur ce compte Google : essaie un autre compte ou ta sauvegarde'); }}
+      onFile={(txt) => { try { const d = JSON.parse(txt); if (!d?.settings || !d.days) throw new Error(); importDb(d); setOpen(true); toast('Carnet importé ✓'); } catch { toast('Ce fichier n\'est pas une sauvegarde du carnet'); } }} />
+  );
+  if (!open) return <div className={'app' + (s.dark ? ' dark' : '')} style={cssVars}><Cover s={s} setS={setS} avatar={db.avatar} onOpen={() => setOpen(true)} />{emptyStart}{toastMsg && <div className="toast">{toastMsg}</div>}</div>;
 
   const colors = pen.tool === 'highlighter' ? HL_COLORS : PEN_COLORS;
   const penTools = mode === 'pen' && (
@@ -1026,6 +1033,7 @@ export default function App() {
         </div>
         {!narrow && penTools}
         <span className="grow" />
+        <InstallButton onDone={() => toast('Agenda installé ✓ Ouvre-le avec son icône sur l\'écran d\'accueil')} />
         <button className="tb" onClick={() => go(dated || view === 'budget' ? view : 'day', homeDate())} title="Aujourd'hui"><CalendarHeart size={17} /><span>Aujourd'hui</span></button>
         {gOn && <button className={'tb gsync' + (!hasToken() && !gs.busy ? ' stale' : '')} onClick={() => gSync()} disabled={gs.busy} title={hasToken() ? 'Synchronisé automatiquement · toucher pour synchroniser maintenant' : 'Toucher pour reconnecter Google : la synchro repart toute seule pendant 1 h'}>{gs.busy ? <RefreshCw size={17} className="spin" /> : <Cloud size={17} />}<span>Synchro</span></button>}
         {cs.on && <button className={'tb csync' + (cs.err ? ' stale' : '')} onClick={() => csRun()} title={cs.err ? 'Pas de connexion : tes modifications sont gardées sur cet appareil et partiront dès le retour du réseau' : 'Enregistré automatiquement dans ton compte Claude et synchronisé avec tes autres appareils · toucher pour vérifier maintenant'}>{cs.busy ? <RefreshCw size={17} className="spin" /> : cs.err ? <CloudOff size={17} /> : <Cloud size={17} />}<span>{cs.busy ? 'Synchro…' : cs.err ? cs.err : 'Enregistré'}</span></button>}
@@ -1255,6 +1263,7 @@ export default function App() {
           </div>
         </div>
       )}
+      {emptyStart}
       {moreOpen && (
         <div className="modal" onPointerDown={(e) => e.target === e.currentTarget && setMoreOpen(false)}>
           <div className="sheet small more-sheet">

@@ -244,11 +244,15 @@ export async function syncAll(db, { onStep = () => {}, ask, confirmPush, quick =
   await getToken();
   if (document.visibilityState === 'hidden') await syncTasks(db); // on quitte l'appli : les tâches cochées partent en premier
   onStep('Lecture du carnet enregistré sur Google…');
-  const files = await listCarnets();
+  let files = await listCarnets();
   const seen = { ...(st.peers || {}) };
   let cur = db;
   const localChanged = hashDb(db) !== st.localHash;
   const wasEmpty = !weight(db);
+  if (wasEmpty) { // on retrouve le carnet : la copie la plus récente d'abord (elle gagne), sans les copies de plus d'une semaine avant elle
+    files = [...files].sort((a, b) => new Date(b.modifiedTime) - new Date(a.modifiedTime));
+  }
+  let newest = 0;
   for (const f of files) {
     // carnet vide ici : toutes les copies sont relues, même la sienne, pour le retrouver
     if (!wasEmpty && (f.name === myName() || seen[f.name] === f.modifiedTime)) continue;
@@ -257,6 +261,11 @@ export async function syncAll(db, { onStep = () => {}, ask, confirmPush, quick =
     onStep('Récupération des modifications de l\'autre appareil…');
     const r = await api(`${DRV}/${f.id}?alt=media`);
     if (!r || !r.settings || !r.days) { seen[f.name] = f.modifiedTime; continue; }
+    if (wasEmpty && weight(r)) {
+      const t = +new Date(f.modifiedTime);
+      if (newest && newest - t > 7 * 864e5) { await setBase(f.name, JSON.stringify(r)); seen[f.name] = f.modifiedTime; continue; }
+      newest = newest || t;
+    }
     const base = st.restored ? null : await getBase(f.name);
     // carnet importé : c'est lui qui fait foi. Les copies déjà présentes servent seulement de repère (de vieilles pages
     // supprimées ne reviennent pas) ; les changements faits ensuite sur les autres appareils seront bien repris
