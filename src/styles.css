@@ -911,3 +911,22 @@ button.cat-ic { cursor: pointer; border-radius: 8px; }
 .catpick .cp-own input { width: 3.2em; font-size: 20px; text-align: center; border: 1.5px solid #efe3e6; border-radius: 8px; padding: 2px; }
 .app:has(.phonenav) .toast { width: max-content; border-radius: 20px; }
 .desk.narrow .pager { white-space: nowrap; }
+
+/* Modifier / supprimer les habitudes et objectifs */
+.hn .ed, .todo .ed { position: relative; flex: none; color: var(--deep); opacity: .8; padding: 3px; }
+.hn .ed::before { content: ''; position: absolute; inset: -3px -4px -3px -24px; } /* zone de toucher plus large que le dessin */
+.todo .ed::before { content: ''; position: absolute; inset: -6px -3px -6px -12px; }
+.mgoal-list .todo .rm { position: relative; opacity: .7; margin-left: 6px; }
+.mgoal-list .todo .rm::before { content: ''; position: absolute; inset: -5px -8px -5px -3px; }
+.hname { flex: 1; min-width: 0; display: block; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-row { border-bottom: 1px dashed var(--line); padding: 4px; border-radius: 8px; }
+.ed-row.hot { background: color-mix(in srgb, var(--soft) 55%, transparent); }
+.ed-l { display: flex; align-items: center; gap: 8px; }
+.ed-l input { flex: 1; min-width: 0; font: 500 16px 'Inter'; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.ed-l .ed-del { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 10px; color: #c0464f; }
+.ed-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 2px 8px; font: 500 14px 'Inter'; }
+.ed-ask span { flex: 1 1 100%; }
+.ed-ask button { min-height: 40px; padding: 0 16px; border-radius: 99px; border: 1px solid var(--line); font: 600 14px 'Inter'; }
+.ed-ask .yes, .app.dark .ed-ask .yes { background: #c0464f; border-color: transparent; color: #fff; }
+.p-grp .add-row { margin-top: 8px; } .p-grp .add-row input { min-width: 0; background: transparent; }
+.app.dark .ed-l input { background: #332a2e; } .app.dark .ed-l .ed-del { color: #f0949b; }
