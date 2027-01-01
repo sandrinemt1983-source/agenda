@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   ChevronLeft, ChevronRight, Plus, X, Check, Droplet, Upload, Download, CalendarPlus, Copy, Trash2,
   Image as ImageIcon, Target, StickyNote, Sparkles, Shapes as ShapesIcon, Smile, RefreshCw, FileJson, Shuffle, Share2, Tablet, Smartphone, Monitor, Cloud,
+  Pencil,
 } from 'lucide-react';
 import { WEATHER, DAYS_LONG, DAYS_SHORT, MONTHS_LONG, ALL_CATS, AVATAR_PRESETS, AVATAR_OPTIONS, PHOTO_KEYS, PHOTO_FILTERS, SHAPE_FILLS, SHAPE_KINDS } from './data.js';
 import { ymd, parseYmd, uid, parseICS, buildICS, googleLink, pad } from './ics.js';
@@ -243,9 +244,10 @@ function HabitTable({ ctx, days, letters }) {
       {db.habits.map((h) => (
         <div className="hrow" key={h.id} style={{ gridTemplateColumns: `${dense ? '17cqw' : 'minmax(0,4fr)'} repeat(${days.length}, minmax(0,1fr))` }}>
           <span className="hn">
-            <input className="hw" value={h.name} onChange={(e) => setDb((x) => ({ ...x, habits: x.habits.map((y) => y.id === h.id ? { ...y, name: e.target.value } : y) }))} />
+            {dense ? <button className="hw hname" aria-label={`Modifier l'habitude ${h.name}`} onClick={() => ctx.openProg(h.id)}>{h.name}</button>
+              : <input className="hw" value={h.name} onChange={(e) => setDb((x) => ({ ...x, habits: x.habits.map((y) => y.id === h.id ? { ...y, name: e.target.value } : y) }))} />}
             {(() => { const t = ymd(new Date()), ks = days.map(ymd).filter((k) => k <= t); return ks.length ? <small className="hp">{Math.round((ks.filter((k) => h.checks[k]).length / ks.length) * 100)}%</small> : null; })()}
-            <button className="rm" aria-label="Supprimer l'habitude" onClick={() => setDb((x) => ({ ...x, habits: x.habits.filter((y) => y.id !== h.id) }))}><X size={11} /></button>
+            <button className="ed" aria-label={`Modifier ou supprimer l'habitude ${h.name}`} onClick={() => ctx.openProg(h.id)}><Pencil size={dense ? 11 : 13} /></button>
           </span>
           {days.map((d) => { const k = ymd(d); return <button key={k} className={'hc' + (h.checks[k] ? ' on' : '')} aria-label={`${h.name} ${k}`} onClick={() => toggle(h.id, k)} />; })}
         </div>
@@ -305,7 +307,7 @@ export function MonthRight({ ctx }) {
       <Label>Suivi d'habitudes du mois</Label>
       <HabitTable ctx={ctx} days={Array.from({ length: n }, (_, i) => new Date(date.getFullYear(), date.getMonth(), i + 1))} letters />
       <Label>Objectifs du mois <Pct done={monthGoalItems(notes).filter((x) => x.done).length} total={monthGoalItems(notes).length} /></Label>
-      <MonthGoals notes={notes} setN={setN} />
+      <MonthGoals notes={notes} setN={setN} onEdit={ctx.openProg} />
       <div className="mtabs">
         {[['notes', 'Notes'], ['bilan', 'Bilan du mois']].map(([t, l]) => <button key={t} className={'lbl' + (mt === t ? ' on' : '')} onClick={() => setMt(t)}>{l}</button>)}
       </div>

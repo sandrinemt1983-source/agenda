@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Check, X, Plus, Target, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, X, Plus, Target, Trash2, Pencil } from 'lucide-react';
 import { MONTHS_LONG } from './data.js';
 import { uid, ymd, pad, parseYmd } from './ics.js';
 
@@ -17,7 +17,7 @@ export function Pct({ done, total, label }) {
 
 // Objectifs du mois en cases à cocher (reprend l'ancien texte ligne par ligne)
 export const monthGoalItems = (notes) => notes.goalItems || (notes.goals || '').split('\n').map((t) => t.replace(/^[-•*\s]+/, '').trim()).filter(Boolean).map((text, i) => ({ id: 'g' + i, text, done: false }));
-export function MonthGoals({ notes, setN }) {
+export function MonthGoals({ notes, setN, onEdit }) {
   const items = monthGoalItems(notes);
   const [nt, setNt] = useState('');
   const set = (arr) => setN({ goalItems: arr, goals: arr.map((x) => x.text).join('\n') });
@@ -28,6 +28,7 @@ export function MonthGoals({ notes, setN }) {
         <div key={t.id} className={'todo' + (t.done ? ' done' : '')}>
           <button className="cb" aria-label="Cocher l'objectif" onClick={() => set(items.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)))}>{t.done && <Check size={12} strokeWidth={3} />}</button>
           <input className="hw" value={t.text} onChange={(e) => set(items.map((x) => (x.id === t.id ? { ...x, text: e.target.value } : x)))} aria-label="Objectif" />
+          {onEdit && <button className="ed" aria-label="Modifier l'objectif" onClick={() => onEdit(t.id)}><Pencil size={12} /></button>}
           <button className="rm" aria-label="Supprimer l'objectif" onClick={() => set(items.filter((x) => x.id !== t.id))}><X size={12} /></button>
         </div>
       ))}
@@ -155,20 +156,87 @@ function Weight({ ctx }) {
   );
 }
 
-export function ProgressModal({ ctx, onClose }) {
+// ---------------- MODIFIER / SUPPRIMER (habitudes et objectifs) ----------------
+function EditRow({ value, onName, onDelete, info, hot, what }) {
+  const [ask, setAsk] = useState(false);
+  const before = useRef(value), row = useRef(null);
+  useEffect(() => { if (hot) row.current?.scrollIntoView({ block: 'center' }); }, []);
+  return (
+    <div ref={row} className={'ed-row' + (hot ? ' hot' : '')}>
+      <div className="ed-l">
+        <input value={value} aria-label={`Nom de ${what}`} enterKeyHint="done" onFocus={() => { before.current = value; }} onChange={(e) => onName(e.target.value)}
+          onBlur={() => { if (!value.trim() && before.current.trim()) onName(before.current); }} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
+        <button className="ed-del" aria-label={`Supprimer ${what} ${value}`} onClick={() => setAsk(!ask)}><Trash2 size={18} /></button>
+      </div>
+      {ask && (
+        <div className="ed-ask">
+          <span>Supprimer « {value || 'sans nom'} » ?{info ? ` ${info}` : ''}</span>
+          <button className="yes" onClick={onDelete}>Supprimer</button><button onClick={() => setAsk(false)}>Garder</button>
+        </div>
+      )}
+    </div>
+  );
+}
+function AddRow({ placeholder, onAdd }) {
+  const [t, setT] = useState('');
+  const add = () => { if (!t.trim()) return; onAdd(t.trim()); setT(''); };
+  return <div className="add-row"><input value={t} placeholder={placeholder} aria-label={placeholder} onChange={(e) => setT(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} /><button onClick={add}><Plus size={15} /> Ajouter</button></div>;
+}
+function Manage({ ctx, hot }) {
+  const { db, setDb, date, toast } = ctx;
+  const mk = `${date.getFullYear()}-${pad(date.getMonth() + 1)}`;
+  const goals = monthGoalItems((db.monthNotes || {})[mk] || {});
+  const gone = () => toast('Supprimé ✓ (la flèche ↶ en haut permet de revenir en arrière)');
+  const setHabits = (f) => setDb((x) => ({ ...x, habits: f(x.habits || []) }));
+  const setGoals = (f) => setDb((x) => {
+    const n = (x.monthNotes || {})[mk] || {}, arr = f(monthGoalItems(n));
+    return { ...x, monthNotes: { ...x.monthNotes, [mk]: { ...n, goalItems: arr, goals: arr.map((g) => g.text).join('\n') } } };
+  });
+  const boards = db.boards?.length ? db.boards : [{ id: '', name: 'Mon vision board' }];
+  const vision = boards.flatMap((b) => [0, 1].flatMap((s) => { const key = `vision:${b.id}:${s}`; return (db.placed[key] || []).filter((it) => it.kind === 'goal').map((it) => ({ key, it, board: b.name })); }));
+  const setPage = (key, f) => setDb((x) => ({ ...x, placed: { ...x.placed, [key]: f(x.placed[key] || []) } }));
+  return (
+    <div className="p-list">
+      <div className="p-grp">
+        <div className="p-h"><b>Mes habitudes</b></div>
+        {(db.habits || []).map((h) => {
+          const n = Object.values(h.checks || {}).filter(Boolean).length;
+          return <EditRow key={h.id} what="l'habitude" value={h.name} hot={hot === h.id} info={n ? (n > 1 ? `Ses ${n} jours cochés seront aussi effacés, tous mois confondus.` : 'Son jour coché sera aussi effacé.') : ''}
+            onName={(name) => setHabits((a) => a.map((y) => (y.id === h.id ? { ...y, name } : y)))} onDelete={() => { setHabits((a) => a.filter((y) => y.id !== h.id)); gone(); }} />;
+        })}
+        <AddRow placeholder="Nouvelle habitude" onAdd={(name) => setHabits((a) => [...a, { id: uid(), name, checks: {} }])} />
+      </div>
+      <div className="p-grp">
+        <div className="p-h"><b>Objectifs de {MONTHS_LONG[date.getMonth()].toLowerCase()} {date.getFullYear()}</b></div>
+        {goals.map((g) => <EditRow key={g.id} what="l'objectif" value={g.text} hot={hot === g.id}
+          onName={(text) => setGoals((a) => a.map((y) => (y.id === g.id ? { ...y, text } : y)))} onDelete={() => { setGoals((a) => a.filter((y) => y.id !== g.id)); gone(); }} />)}
+        <AddRow placeholder="Nouvel objectif" onAdd={(text) => setGoals((a) => [...a, { id: uid(), text, done: false }])} />
+      </div>
+      {vision.length > 0 && (
+        <div className="p-grp">
+          <div className="p-h"><b>Objectifs du vision board</b></div>
+          {vision.map(({ key, it, board }) => <EditRow key={key + it.id} what="l'objectif" value={it.title || ''} info={`La carte sera retirée de « ${board} »${it.steps?.length ? ', avec ses étapes' : ''}.`}
+            onName={(title) => setPage(key, (a) => a.map((y) => (y.id === it.id ? { ...y, title } : y)))} onDelete={() => { setPage(key, (a) => a.filter((y) => y.id !== it.id)); gone(); }} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ProgressModal({ ctx, onClose, edit }) {
   const rows = collect(ctx.db, ctx.date);
   const groups = [...new Set(rows.map((r) => r.g))];
   const avg = (rs) => (rs.length ? Math.round(rs.reduce((a, r) => a + pctOf(r.done, r.total), 0) / rs.length) : 0);
   const all = avg(groups.map((g) => ({ done: avg(rows.filter((r) => r.g === g)), total: 100 })));
-  const [tab, setTab] = useState(ctx.db.settings.progTab || 'global');
+  const [tab, setTab] = useState(edit ? 'modif' : ctx.db.settings.progTab || 'global');
   const pickTab = (t) => { setTab(t); ctx.setS({ progTab: t }); };
   const open = (r) => { if (!r.open) { pickTab('poids'); return; } const [v, d, sp, lid] = r.open; if (sp) ctx.setS(sp); if (lid) ctx.setListSel(lid); ctx.go(v, d || undefined); onClose(); };
   return (
     <div className="modal" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="sheet progress">
         <div className="dh"><b><Target size={16} /> Mes objectifs</b><button onClick={onClose} aria-label="Fermer"><X size={18} /></button></div>
-        <div className="seg p-tabs"><button className={tab === 'global' ? 'on' : ''} onClick={() => pickTab('global')}>Vue globale</button><button className={tab === 'poids' ? 'on' : ''} onClick={() => pickTab('poids')}>⚖️ Poids</button></div>
-        {tab === 'poids' ? <Weight ctx={ctx} /> : <>
+        <div className="seg p-tabs"><button className={tab === 'global' ? 'on' : ''} onClick={() => pickTab('global')}>Vue globale</button><button className={tab === 'modif' ? 'on' : ''} onClick={() => pickTab('modif')}><Pencil size={13} /> Modifier</button><button className={tab === 'poids' ? 'on' : ''} onClick={() => pickTab('poids')}>⚖️ Poids</button></div>
+        {tab === 'poids' ? <Weight ctx={ctx} /> : tab === 'modif' ? <Manage ctx={ctx} hot={edit} /> : <>
         {!rows.length && <p className="help">Cochez des objectifs du mois, des tâches, des habitudes ou les étapes de vos objectifs du vision board : leur avancement apparaîtra ici.</p>}
         {rows.length > 0 && (
           <div className="p-all">

@@ -792,7 +792,7 @@ export default function App() {
     db, setDb, date, setDay, setPlaced, addItem, go, nav: step, readImage, saveFile, toast, dual,
     openDrawer: (tab, pin) => setDrawer({ tab, pin }),
     importDb, resetDemo: () => setConfirmReset(true),
-    gs, gSync, gOn, cs, listSel, setListSel, setS, turn, startPomo, openEv: (ref) => { setEvCard(null); setEvSheet(ref); },
+    gs, gSync, gOn, cs, listSel, setListSel, setS, turn, startPomo, openProg: (id) => setProgOpen(id || true), openEv: (ref) => { setEvCard(null); setEvSheet(ref); },
   };
   useReminders(db);
   // Rappel de sauvegarde fichier (une fois par jour au plus, si la dernière date de plus de 7 jours)
@@ -1251,7 +1251,7 @@ export default function App() {
       )}
 
       {searchOpen && <SearchModal ctx={ctx} onClose={() => setSearchOpen(false)} />}
-      {progOpen && <ProgressModal ctx={ctx} onClose={() => setProgOpen(false)} />}
+      {progOpen && <ProgressModal ctx={ctx} edit={typeof progOpen === 'string' ? progOpen : null} onClose={() => setProgOpen(false)} />}
       {navOpen && (
         <div className="modal" onPointerDown={(e) => e.target === e.currentTarget && setNavOpen(false)}>
           <div className="sheet small nav-sheet">
