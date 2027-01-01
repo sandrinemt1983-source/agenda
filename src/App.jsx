@@ -35,6 +35,11 @@ import {
 
 const KEY = 'agenda-digital-2026-2027';
 const FINGER_KEY = 'agenda-digital-finger'; // « Doigt » (1) ou « Stylet seul » (0), propre à l'appareil
+const FULL_KEY = 'agenda-digital-full'; // '0' = ne pas passer seul en plein écran, propre à l'appareil
+const autoFull = () => { try { return localStorage.getItem(FULL_KEY) !== '0'; } catch { return true; } };
+const setAutoFull = (v) => { try { if (v) localStorage.removeItem(FULL_KEY); else localStorage.setItem(FULL_KEY, '0'); } catch { /* */ } };
+// Chrome sur tablette se présente parfois comme un ordinateur (« version pour ordinateur »)
+const isAndroidDevice = () => /Android/i.test(navigator.userAgent) || navigator.userAgentData?.platform === 'Android' || (/Linux/.test(navigator.platform || '') && /X11/.test(navigator.userAgent) && matchMedia('(pointer: coarse)').matches);
 const OLD_KEYS = ['agenda-digital-v1', 'agenda-digital-2027']; // versions 2026 puis 2027
 
 const load = () => {
@@ -275,10 +280,11 @@ export default function App() {
   // Plein écran natif (tablette Android) ; sinon mode immersif sans barre (iPhone)
   const toggleFull = async () => {
     if (full) {
-      setFull(null); setS({ autoFull: false }); // l'utilisatrice a choisi de quitter : on ne relance plus tout seul
+      setFull(null); setAutoFull(false); // l'utilisatrice a choisi de quitter : on ne relance plus tout seul, jusqu'à ce qu'elle retouche « Plein écran »
       try { if (document.fullscreenElement) await document.exitFullscreen(); else if (document.webkitFullscreenElement) document.webkitExitFullscreen(); } catch { /* */ }
       return;
     }
+    setAutoFull(true);
     const el = document.documentElement;
     try {
       if (el.requestFullscreen) { await el.requestFullscreen({ navigationUI: 'hide' }); setFull('native'); return; }
@@ -286,19 +292,18 @@ export default function App() {
     } catch { /* refusé : mode immersif */ }
     setFull('immersif');
   };
-  // Téléphone Android ouvert dans Chrome (pas encore installé en plein écran) : plein écran au premier toucher,
-  // et de nouveau au retour dans l'appli (Android le quitte quand on change d'appli)
+  // Android (téléphone et tablette) : plein écran au premier toucher, et de nouveau au retour dans l'appli
+  // (Android le quitte quand on change d'appli). Aucun navigateur ne l'accepte avant un toucher.
   useEffect(() => {
     const el = document.documentElement;
-    if (!/Android/i.test(navigator.userAgent) || Math.min(screen.width, screen.height) > 600 || !el.requestFullscreen) return undefined;
-    if (matchMedia('(display-mode: fullscreen)').matches || db.settings.autoFull === false) return undefined;
+    if (!isAndroidDevice() || !el.requestFullscreen) return undefined;
     const go = () => {
-      if (document.fullscreenElement || db.settings.autoFull === false) return;
+      if (document.fullscreenElement || matchMedia('(display-mode: fullscreen)').matches || !autoFull()) return;
       el.requestFullscreen({ navigationUI: 'hide' }).then(() => setFull('native')).catch(() => {});
     };
     document.addEventListener('pointerup', go);
     return () => document.removeEventListener('pointerup', go);
-  }, [db.settings.autoFull]);
+  }, []);
   // iPhone dans Safari : le vrai plein écran passe par « Sur l'écran d'accueil » (une seule fois)
   useEffect(() => {
     const ios = /iPhone|iPod/.test(navigator.userAgent);
